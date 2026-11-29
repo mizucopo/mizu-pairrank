@@ -1432,11 +1432,19 @@ def checked_release_id(release, plan):
     return release_id
 
 
-def create_release(gh, plan):
+def create_release(gh, plan, *, target_sha=None):
+    require(
+        target_sha is None or re.fullmatch(r"[0-9a-f]{40}", target_sha),
+        "Invalid GitHub Release target SHA",
+    )
     tag = plan["release_tag"]
     matches = [r for r in gh.pages("/releases") if r["tag_name"] == tag]
     require(len(matches) <= 1, "Multiple GitHub Releases match the tag")
     if matches:
+        require(
+            target_sha is None or matches[0].get("target_commitish") == target_sha,
+            "Existing GitHub Release target differs from the verified commit",
+        )
         return checked_release_id(matches[0], plan)
     require(
         gh.repo(f"/git/ref/tags/{parse.quote(tag, safe='')}", missing=True),
@@ -1450,23 +1458,23 @@ def create_release(gh, plan):
             "/releases/generate-notes", method="POST", payload={"tag_name": tag}
         )["body"]
     draft = os.environ.get("RELEASE_DRAFT") == "true"
-    release = gh.repo(
-        "/releases",
-        method="POST",
-        payload={
-            "tag_name": tag,
-            "name": tag,
-            "body": body,
-            "draft": draft,
-            "prerelease": plan["is_prerelease"],
-            "make_latest": "false",
-        },
-    )
+    payload = {
+        "tag_name": tag,
+        "name": tag,
+        "body": body,
+        "draft": draft,
+        "prerelease": plan["is_prerelease"],
+        "make_latest": "false",
+    }
+    if target_sha is not None:
+        payload["target_commitish"] = target_sha
+    release = gh.repo("/releases", method="POST", payload=payload)
     release_id = checked_release_id(release, plan)
     require(
         release["draft"] == draft
         and type(release.get("prerelease")) is bool
-        and release["prerelease"] == plan["is_prerelease"],
+        and release["prerelease"] == plan["is_prerelease"]
+        and (target_sha is None or release.get("target_commitish") == target_sha),
         "Created GitHub Release metadata differs from publication plan",
     )
     return release_id
@@ -2196,6 +2204,7 @@ def main():
     )
     parser.add_argument("--root", default=".")
     parser.add_argument("--image-tag")
+    parser.add_argument("--verify-target-sha", action="store_true")
     args = parser.parse_args()
     git, gh = Git(args.root), GitHub()
     if args.action == "classification":
@@ -2219,7 +2228,15 @@ def main():
             Path(os.environ["RELEASE_PLAN_OUTPUT"]).write_bytes(canonical(plan))
             values = {"version": plan["generated_version"]}
         elif args.action == "create":
-            values = {"release_id": create_release(gh, plan["publication"])}
+            values = {
+                "release_id": create_release(
+                    gh,
+                    plan["publication"],
+                    target_sha=os.environ["RELEASE_SHA"]
+                    if args.verify_target_sha
+                    else None,
+                )
+            }
         elif args.action == "rust-matrix":
             values = {
                 "rust_matrix": json.dumps(

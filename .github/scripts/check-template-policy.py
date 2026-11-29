@@ -19,6 +19,7 @@ from packaging.utils import canonicalize_name
 POLICY = ".github/repo-template-policy.json"
 WORKFLOW = ".github/workflows/repo-template-policy.yml"
 CHECKER = ".github/scripts/check-template-policy.py"
+DEPENDABOT = ".github/dependabot.yml"
 WORKFLOW_PATH = re.compile(r"\.github/workflows/[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml\Z")
 MISSING = object()
 TS_ROOT = "tsconfig.json"
@@ -32,16 +33,27 @@ TS_ROOT_OPTIONS = (
     "noUnusedLocals", "noUnusedParameters", "skipLibCheck", "strict", "target", "types",
 )
 TS_BUILD_OPTIONS = ("declaration", "noEmit", "sourceMap", "types")
-PYTHON_TOOLS = ("mypy", "pytest", "pytest-mock", "ruff", "taskipy", "vulture")
+PYTHON_TOOLS = ("mypy", "pytest", "pytest-cov", "pytest-mock", "ruff", "taskipy", "vulture")
 PYTHON_DEV = ("dependency-groups", "dev")
+PYTHON_PYTEST = ("tool", "pytest", "ini_options")
+# These optional managed keys may deliberately be absent from the generated manifest.
+PYTHON_OPTIONAL_KEYS = {
+    (*PYTHON_DEV, "pytest-cov"),
+    ("tool", "mypy", "explicit_package_bases"),
+    *((*PYTHON_PYTEST, key) for key in ("addopts", "markers", "python_files", "python_classes", "python_functions")),
+}
 JSON_STRING = r'"(?:[^"\\]|\\.)*"'
 JSONC_COMMENTS = re.compile(rf"{JSON_STRING}|//[^\r\n]*|/\*[\s\S]*?\*/")
 JSONC_TRAILING_COMMAS = re.compile(rf"{JSON_STRING}|,(?=\s*[}}\]])")
 CONFIG = {
     "pyproject.toml": (
         ("tool", "ruff", "line-length"), ("tool", "ruff", "target-version"),
-        ("tool", "ruff", "lint", "select"), ("tool", "mypy", "strict"),
-        ("tool", "mypy", "python_version"),
+        ("tool", "ruff", "lint", "select"),
+        ("tool", "ruff", "lint", "per-file-ignores", "tests/**/*.py"),
+        ("tool", "mypy", "strict"), ("tool", "mypy", "python_version"),
+        *(("tool", "mypy", key) for key in ("files", "exclude", "mypy_path", "explicit_package_bases")),
+        *((*PYTHON_PYTEST, key) for key in ("pythonpath", "testpaths", "python_files", "python_classes", "python_functions", "addopts", "markers")),
+        ("tool", "uv", "package"),
         *(("tool", "taskipy", "tasks", key) for key in ("check", "fix", "test")),
         *((*PYTHON_DEV, tool) for tool in PYTHON_TOOLS),
     ),
@@ -53,13 +65,14 @@ CONFIG = {
     "rust-toolchain.toml": (("toolchain", "channel"), ("toolchain", "components")),
     "package.json": (
         *(("scripts", key) for key in ("check", "format", "format:check", "lint", "test",
-                                       "test:run", "typecheck", "cargo:fmt", "cargo:clippy",
+                                       "test:run", "test:coverage", "typecheck", "cargo:fmt", "cargo:clippy",
                                        "cargo:test")),
-        *(("devDependencies", key) for key in ("@types/node", "oxlint", "oxlint-tsgolint", "prettier",
-                                               "typescript", "vitest")),
+        *(("devDependencies", key) for key in ("@types/chrome", "@types/node", "@vitest/coverage-v8",
+                                               "jsdom", "oxlint", "oxlint-tsgolint", "prettier",
+                                               "typescript", "vite", "vitest")),
     ),
 }
-EXACT = {CHECKER, WORKFLOW, ".node-version", ".python-version", ".oxlintrc.json", ".prettierrc.json"}
+EXACT = {CHECKER, WORKFLOW, DEPENDABOT, ".node-version", ".python-version", ".oxlintrc.json", ".prettierrc.json"}
 SUPPORTED_KEYS = {f"{name}:{'.'.join(key)}" for name, keys in CONFIG.items() for key in keys}
 SOURCES = {
     "https://github.com/mizucopo/repo-template.git",
@@ -68,6 +81,9 @@ SOURCES = {
     "ssh://git@github.com/mizucopo/repo-template.git",
     "gh:mizucopo/repo-template",
 }
+
+# Vitest settings are rendered from validated Node profile answers.
+EXACT.add("vitest.config.ts")
 
 
 def git_result(repo, *parts, check=True):
@@ -297,7 +313,9 @@ def differences(base, head, old, new, migration, rules):
         elif expected is not None or expected_before is not None:
             if after != expected:
                 failures.append(name)
-        elif after is not None and name not in local_workflows and name not in EXACT:
+        elif after is not None and name not in local_workflows and (
+            name == DEPENDABOT or name not in EXACT
+        ):
             failures.append(name)
     for name, keys in CONFIG.items():
         before, after = base.read(name), head.read(name)
@@ -322,10 +340,15 @@ def differences(base, head, old, new, migration, rules):
             else:
                 values = managed_values(name, key, configs)
             before_value, after_value, old_value, expected_value, migration_value = values
-            if before_value == after_value or old_value is expected_value is MISSING:
+            if before_value == after_value:
                 continue
-            disabled = (old_value is not MISSING and expected_value is MISSING and
-                        migration_value is not MISSING)
+            optional_python = (
+                name == "pyproject.toml" and expected is not None and key in PYTHON_OPTIONAL_KEYS
+            )
+            if old_value is expected_value is MISSING and not optional_python:
+                continue
+            disabled = (not optional_python and old_value is not MISSING and
+                        expected_value is MISSING and migration_value is not MISSING)
             if disabled or after_value != expected_value:
                 failures.append(label)
     return failures
@@ -333,8 +356,14 @@ def differences(base, head, old, new, migration, rules):
 
 def check(base_path, head_path, canonical, head_commit=None):
     base, head = Tree(base_path), Tree(head_path, head_commit)
-    policy(head.read(POLICY))
     rules = policy(base.read(POLICY))
+    candidate_rules = policy(head.read(POLICY))
+    added_exceptions = sorted(set().union(*(
+        proposed - current for current, proposed in zip(rules, candidate_rules, strict=True)
+    )))
+    if added_exceptions:
+        raise ValueError("new downstream exceptions are not allowed; update repo-template first:\n- " +
+                         "\n- ".join(added_exceptions))
     before, old_values = answers(base)
     after, new_values = answers(head)
     old_sha, new_sha = sha_at(canonical, before), sha_at(canonical, after)
