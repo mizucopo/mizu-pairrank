@@ -231,6 +231,8 @@ def choose(
     base_revision=None,
     input_version=None,
     explicit_revision=None,
+    *,
+    initial=False,
 ):
     scheme = policy["version"]["scheme"]
     if scheme == "upstream-revision":
@@ -240,7 +242,7 @@ def choose(
         require(precedence >= base_precedence, "Upstream version would decrease")
         floor = (
             revision_number(base_revision or "r0") + 1
-            if precedence == base_precedence
+            if precedence == base_precedence and not initial
             else 0
         )
         if explicit_revision is not None:
@@ -763,6 +765,14 @@ def policy_at(git, commit):
             and version["scheme"] == "upstream-revision"
             and version.get("revision_path"),
             "Authored revisions require an upstream-revision path",
+        )
+    if "initial_revision_zero" in version:
+        require(
+            type(version["initial_revision_zero"]) is bool
+            and version["scheme"] == "upstream-revision"
+            and version.get("revision_path")
+            and version.get("revision_policy") != "authored",
+            "initial_revision_zero requires a numbered upstream-revision path",
         )
     if "github_release_prerelease" in policy["publication"]:
         require(
@@ -1331,6 +1341,11 @@ def prepare(git, gh, run_id, control_commit=None):
             explicit = (
                 version if version != base_version and not revision_path else None
             )
+            # The seed revision is not a release record. For projects that
+            # formerly reserved the bare tag, probe r0 first on the initial run
+            # while retaining an explicitly seeded rN and any prior history.
+            zero_seed = policy["version"].get("initial_revision_zero", False)
+            initial = last is None and zero_seed
             version, revision, plan = choose(
                 policy,
                 base_version,
@@ -1340,8 +1355,9 @@ def prepare(git, gh, run_id, control_commit=None):
                 base_revision=base_revision,
                 input_version=version,
                 explicit_revision=revision
-                if revision_path and revision != base_revision
+                if revision_path and (revision != base_revision or initial)
                 else None,
+                initial=initial,
             )
             tree = update_versions(git, main, policy, version, revision)
         message = (
