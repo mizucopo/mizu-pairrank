@@ -147,14 +147,25 @@ def revision_number(value):
 
 
 def publication(policy, version, revision=None):
+    spec = policy["publication"]
+    source_commit = spec.get("tag_source_commit") is True
     if revision is not None:
-        revision_number(revision)
+        if source_commit:
+            require(
+                re.fullmatch(r"r[0-9]+", revision),
+                "Invalid authored image revision",
+            )
+        else:
+            revision_number(revision)
     context = {
         "version": version,
         "revision": revision or "r0",
-        "revision_suffix": "" if revision in (None, "r0") else f"-{revision}",
+        "revision_suffix": (
+            f"-{revision}"
+            if revision is not None and (source_commit or revision != "r0")
+            else ""
+        ),
     }
-    spec = policy["publication"]
     try:
         tag = spec["release_tag"].format_map(context)
         images = [

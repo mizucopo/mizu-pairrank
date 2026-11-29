@@ -89,10 +89,12 @@ def git(repo, *parts):
 class Tree:
     """Read committed regular blobs without executing anything from the candidate."""
 
-    def __init__(self, path):
+    def __init__(self, path, commit=None):
         self.path = path
+        if commit is not None and not re.fullmatch(r"[0-9a-f]{40}", commit):
+            raise ValueError("head commit must be a full hexadecimal SHA")
         self.files = {}
-        for entry in git(path, "ls-tree", "-rz", "HEAD").split(b"\0"):
+        for entry in git(path, "ls-tree", "-rz", commit or "HEAD").split(b"\0"):
             if entry:
                 info, name = entry.split(b"\t", 1)
                 self.files[name.decode("utf-8", errors="surrogateescape")] = info.split()
@@ -329,8 +331,8 @@ def differences(base, head, old, new, migration, rules):
     return failures
 
 
-def check(base_path, head_path, canonical):
-    base, head = Tree(base_path), Tree(head_path)
+def check(base_path, head_path, canonical, head_commit=None):
+    base, head = Tree(base_path), Tree(head_path, head_commit)
     policy(head.read(POLICY))
     rules = policy(base.read(POLICY))
     before, old_values = answers(base)
@@ -357,9 +359,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("base", "head", "template"):
         parser.add_argument(f"--{option}", type=Path, required=True)
+    parser.add_argument("--head-commit", help="Read candidate blobs without checking out the commit")
     args = parser.parse_args()
     try:
-        check(args.base, args.head, args.template)
+        check(args.base, args.head, args.template, args.head_commit)
     except (OSError, ValueError, TypeError, yaml.YAMLError, subprocess.SubprocessError) as exc:
         print(f"Template policy: {exc}", file=sys.stderr)
         return 1
