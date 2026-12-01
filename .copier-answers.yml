@@ -1,7 +1,9 @@
-_commit: 3f05908
+_commit: 3937bf1
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
+dependabot_root_npm_group_exclude_patterns:
+- pdfmake
 homebrew_tap_repository: mizucopo/homebrew-tap
 homebrew_tap_workflow: update-casks.yml
 node_version: '26'
