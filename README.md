@@ -1,4 +1,4 @@
-# mizu-pairrank
+# Mizu Pairrank
 
 ふたつの項目を比べて、自分の好みのランキングを作るデスクトップアプリです。
 好きな作品や食べ物などを登録し、「どちらが好き？」に答えるだけで、ランキングと Tier 表を作れます。
@@ -10,7 +10,9 @@
 [GitHub Releases](https://github.com/mizucopo/mizu-pairrank/releases) から、お使いのパソコンに合う ZIP をダウンロードして展開してください。
 
 - **Windows**: 通常は `-windows-x64.zip` で終わる ZIP、ARM搭載PCは `-windows-arm64.zip` で終わる ZIP を選び、展開したフォルダー内のアプリ（`.exe`）を起動します。
-- **macOS（Apple Silicon）**: `-macos-arm64.zip` で終わる ZIP を選び、展開したアプリ（`.app`）を「アプリケーション」フォルダーに移して起動します。
+- **macOS（Apple Silicon）**: `-macos-arm64.zip` で終わる ZIP を選び、展開した `Mizu Pairrank.app` を「アプリケーション」フォルダーに移して起動します。
+
+macOS で ZIP から旧版を更新する場合は、旧版を終了してから新しいアプリを配置してください。新しいアプリで既存のリストを開けることを確認したら、旧 `mizu-pairrank.app` は取り除けます。データは「ドキュメント」内の `mizu-pairrank` フォルダーにあります。
 
 画像検索の設定は任意です。画像なしでも、手元の画像を登録しても使えます。
 
@@ -40,7 +42,7 @@
 
 ![Tier 表：項目をSからDまでの5段階に分類して表示](docs/images/tier.png)
 
-画面はサンプルデータを現行アプリのUIで表示した例です。
+画面はサンプルデータでの操作例です。
 
 ## 表示言語
 

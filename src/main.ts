@@ -545,5 +545,5 @@ if (root) {
     const controller = mountApp(root, api);
     void controller.initialize();
   } else
-    root.innerHTML = `<main class="startup"><h1>pairrank</h1><p>${t("デスクトップアプリで起動してください。")}</p><code>npm run tauri dev</code></main>`;
+    root.innerHTML = `<main class="startup"><h1>Mizu Pairrank</h1><p>${t("デスクトップアプリで起動してください。")}</p><code>npm run tauri dev</code></main>`;
 }

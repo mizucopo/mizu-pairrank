@@ -21,8 +21,8 @@ export const viewEn: Record<string, string> = {
   "ChatGPTプラン（未接続）": "ChatGPT plan (not connected)",
   "Tier 表": "Tier list",
   "Web上の画像を検索し、候補を表示します。": "Search the web for images and display results.",
-  "pairrank でエクスポートした ZIP ファイルから、リスト名・項目名・タグを取り込みます。画像が含まれる場合は画像も取り込みます。":
-    "Import list names, item names, and tags from a ZIP file exported by pairrank. Images are imported if included.",
+  "Mizu Pairrank でエクスポートした ZIP ファイルから、リスト名・項目名・タグを取り込みます。画像が含まれる場合は画像も取り込みます。":
+    "Import list names, item names, and tags from a ZIP file exported by Mizu Pairrank. Images are imported if included.",
   "{count} 件": "{count} items",
   "{count} 回比較": "{count} comparisons",
   "{count} 回比較済み": "{count} comparisons completed",

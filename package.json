@@ -1,7 +1,7 @@
 {
   "name": "mizu-pairrank",
-  "version": "1.8.5",
-  "description": "mizu-pairrank",
+  "version": "2.0.0",
+  "description": "Mizu Pairrank",
   "private": true,
   "type": "module",
   "author": "みず",

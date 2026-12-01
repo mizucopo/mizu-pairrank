@@ -391,14 +391,14 @@ export const backendEn: Record<string, string> = {
     "Could not update the ChatGPT connection in the Windows credential store.",
   "ChatGPT接続記録が大きすぎるため保存できませんでした。":
     "The ChatGPT connection record is too large to save.",
-  "ChatGPT接続の参照は削除しましたが、一部の資格情報がOSに残っています。Windows資格情報マネージャーからmizu-pairrankのChatGPT資格情報を削除してください。":
-    "The ChatGPT connection reference was deleted, but some credentials remain in the OS. Delete mizu-pairrank's ChatGPT credentials in Windows Credential Manager.",
+  "ChatGPT接続の参照は削除しましたが、一部の資格情報がOSに残っています。Windows資格情報マネージャーから Mizu Pairrank のChatGPT資格情報を削除してください。":
+    "The ChatGPT connection reference was deleted, but some credentials remain in the OS. Delete Mizu Pairrank's ChatGPT credentials in Windows Credential Manager.",
   "ChatGPT接続を保存できませんでした。以前の接続は保持されています。再試行してください。":
     "Could not save the ChatGPT connection. The previous connection has been preserved. Try again.",
   "ChatGPT接続を保存できず、以前の接続は保持されています。一部の未使用資格情報がOSに残りました。Windows資格情報マネージャーで確認してください。":
     "Could not save the ChatGPT connection. The previous connection has been preserved, but some unused credentials remain in the OS. Check Windows Credential Manager.",
-  "ChatGPT接続は更新されましたが、一部の古い資格情報がOSに残っています。Windows資格情報マネージャーでmizu-pairrankの古いChatGPT資格情報を削除してください。":
-    "The ChatGPT connection was updated, but some old credentials remain in the OS. Delete mizu-pairrank's old ChatGPT credentials in Windows Credential Manager.",
+  "ChatGPT接続は更新されましたが、一部の古い資格情報がOSに残っています。Windows資格情報マネージャーで Mizu Pairrank の古いChatGPT資格情報を削除してください。":
+    "The ChatGPT connection was updated, but some old credentials remain in the OS. Delete Mizu Pairrank's old ChatGPT credentials in Windows Credential Manager.",
   "OSの資格情報ストアからChatGPT資格情報を取得できませんでした。":
     "Could not retrieve ChatGPT credentials from the operating system credential store.",
   "ChatGPT資格情報をOSの資格情報ストアに保存できませんでした。":
