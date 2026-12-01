@@ -33,6 +33,22 @@ Rust依存の更新時も、テスト専用APIの互換性を含めて `npm run 
 
 Rust依存の脆弱性は、[Security Checks](security-checks.md#rust-cargo-audit) の手順で `src-tauri/Cargo.lock` 全体を監査し、PRのSecurity Checksも成功したことを確認します。現在のビルドで選択していない任意依存や他OS向け依存も監査対象です。検出された場合は依存経路と修正版の互換性を調べ、`cargo update --manifest-path src-tauri/Cargo.toml -p <crate> --precise <修正版>` でlockfileを更新して再監査し、品質チェックを実行してください。監査の除外や失敗の無視で通さず、既存のDependabot更新と定期監査を継続します。
 
+## Dependabot の更新確認
+
+### Rust 依存監査
+
+Dependabot PR の Rust 依存監査が失敗したら、Security Checks のサマリーで各検出の分類を確認します。
+
+- **ベースにも存在**する場合は、`main` の依存関係を別の PR で先に修正します。取り込み後、Dependabot PR を最新の `main` に同期し、新しいコミットで Security Checks と品質チェックが成功したことを確認します。
+- **PRで新規**の場合は、Dependabot PR で検出された依存経路と修正版の互換性を確認し、依存関係を修正して再検証します。
+- **未確認**の場合は、ログからベースや監査結果を取得・照合できなかった原因を調べ、比較できる状態で再実行します。判定できるまでマージを保留します。
+
+### pdfmake の配布用 NOTICE
+
+pdfmake の更新候補が出たら、保守担当が採用中の版と候補版の npm 配布物を比較します。`build/pdfmake.js` と `build/pdfmake.js.map` の差分、ソースマップが示す内包コードの一覧、該当するライセンス原文と出典を確認します。確認できない内包コードやライセンスがあれば、マージを保留します。
+
+確認結果を [`scripts/third-party-license-inputs.json`](../scripts/third-party-license-inputs.json) に反映し、`npm run notices:generate` で [`src/assets/THIRD_PARTY_NOTICES.txt`](../src/assets/THIRD_PARTY_NOTICES.txt) を再生成します。依存更新と同じ PR で両ファイルの差分をレビューし、`npm run check` が成功したことを確認してからマージを判断します。
+
 ## 評価と順位判定
 
 「大好き」は相手との好みの差が大きいことを意味します。5段階へ拡張したTrueSkillで評価と不確実性σを更新し、期待情報量の大きいペアを自動選択します。順位は推定評価μの順です。
