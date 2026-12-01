@@ -23,7 +23,7 @@ tauri_native_pr_targets:
 - aarch64-pc-windows-msvc
 - aarch64-apple-darwin
 tauri_package_name: mizu-pairrank
-tauri_product_name: mizu-pairrank
+tauri_product_name: Mizu Pairrank
 tauri_release_commit: main
 tauri_release_targets:
 - x86_64-pc-windows-msvc
