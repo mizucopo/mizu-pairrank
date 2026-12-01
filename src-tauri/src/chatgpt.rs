@@ -1166,7 +1166,7 @@ async fn await_callback(
         } else {
             (
                 "200 OK",
-                "Authorization received. Return to mizu-pairrank to check the connection.",
+                "Authorization received. Return to Mizu Pairrank to check the connection.",
             )
         };
         let response = format!(

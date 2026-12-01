@@ -120,7 +120,7 @@ pub(super) fn set(store: &impl ChunkStore, record: &str) -> Result<(), String> {
             .as_ref()
             .is_some_and(|previous| !cleanup(store, previous))
         {
-            return Err("ChatGPT接続の参照は削除しましたが、一部の資格情報がOSに残っています。Windows資格情報マネージャーからmizu-pairrankのChatGPT資格情報を削除してください。".to_owned());
+            return Err("ChatGPT接続の参照は削除しましたが、一部の資格情報がOSに残っています。Windows資格情報マネージャーから Mizu Pairrank のChatGPT資格情報を削除してください。".to_owned());
         }
         return Ok(());
     }
@@ -143,7 +143,7 @@ pub(super) fn set(store: &impl ChunkStore, record: &str) -> Result<(), String> {
         .as_ref()
         .is_some_and(|previous| !cleanup(store, previous))
     {
-        return Err("ChatGPT接続は更新されましたが、一部の古い資格情報がOSに残っています。Windows資格情報マネージャーでmizu-pairrankの古いChatGPT資格情報を削除してください。".to_owned());
+        return Err("ChatGPT接続は更新されましたが、一部の古い資格情報がOSに残っています。Windows資格情報マネージャーで Mizu Pairrank の古いChatGPT資格情報を削除してください。".to_owned());
     }
     Ok(())
 }
