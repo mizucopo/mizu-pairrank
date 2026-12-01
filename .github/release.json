@@ -1,6 +1,7 @@
 {
   "version": {
     "scheme": "semver",
+
     "sources": [
       {
         "path": "package.json",
@@ -35,6 +36,7 @@
         "path": "src-tauri/Cargo.lock",
         "format": "toml-lock",
         "package": "mizu-pairrank",
+
         "optional": true
       }
     ]
@@ -42,7 +44,6 @@
   "publication": {
     "release_tag": "{version}",
     "github_release": true,
-
     "release_paths": ["package.json", "src-tauri/tauri.conf.json", "src-tauri/Cargo.toml"],
     "latest_image": null,
     "images": []

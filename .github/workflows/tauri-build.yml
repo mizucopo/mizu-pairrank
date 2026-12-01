@@ -10,6 +10,8 @@ permissions:
   contents: read
   pull-requests: read
 
+cache-mode: none
+
 concurrency:
   group: release-main
   cancel-in-progress: false
@@ -66,11 +68,15 @@ jobs:
       release_tag: ${{ needs.prepare.outputs.release_tag }}
       tag_exists: ${{ steps.release-state.outputs.tag_exists }}
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.prepare.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: true
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Verify numbering commit and read publication data
         env:
@@ -293,26 +299,25 @@ jobs:
       RELEASE_SHA: ${{ needs.preflight.outputs.release_sha }}
     needs: preflight
     if: needs.preflight.outputs.needs_build == 'true'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
-
-      - name: Verify numbering commit and read publication data
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          export RELEASE_PLAN_OUTPUT="$RUNNER_TEMP/release-plan.json"
-          printf 'RELEASE_PLAN_OUTPUT=%s\n' "$RELEASE_PLAN_OUTPUT" >> "$GITHUB_ENV"
-          python3 -I .github/scripts/release.py plan
+          persist-credentials: false
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
+          package-manager-cache: false
 
       - name: Install Rust toolchain
         run: rustup show
@@ -341,6 +346,8 @@ jobs:
   build:
     needs: [preflight, quality]
     if: needs.preflight.outputs.needs_build == 'true'
+    permissions:
+      contents: read
     name: Build ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -362,16 +369,21 @@ jobs:
       ARTIFACT_PLATFORM: ${{ matrix.platform }}
       ZIP_PREFIX: ${{ needs.preflight.outputs.zip_prefix }}
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: ".node-version"
+          package-manager-cache: false
 
       - name: Install Rust toolchain
         shell: bash
@@ -410,6 +422,9 @@ jobs:
           $releaseDir = Join-Path (Join-Path $metadata.target_directory $env:RUST_TARGET) "release"
           $applications = @(Get-ChildItem -LiteralPath $releaseDir -Filter "*.exe" -File)
           if ($applications.Count -ne 1) { throw "Expected exactly one Windows application in $releaseDir." }
+          $artifactDir = Join-Path $env:RUNNER_TEMP "tauri-artifacts"
+          New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
+          $zipPath = Join-Path $artifactDir "$($env:ZIP_PREFIX)-$($env:ARTIFACT_PLATFORM).zip"
           $distributionFiles = @(
             $applications[0].FullName,
             "src/assets/NotoSansJP-OFL.txt",
@@ -419,9 +434,6 @@ jobs:
           foreach ($path in $distributionFiles) {
             if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing Windows distribution file: $path" }
           }
-          $artifactDir = Join-Path $env:RUNNER_TEMP "tauri-artifacts"
-          New-Item -ItemType Directory -Force -Path $artifactDir | Out-Null
-          $zipPath = Join-Path $artifactDir "$($env:ZIP_PREFIX)-$($env:ARTIFACT_PLATFORM).zip"
           Compress-Archive -LiteralPath $distributionFiles -DestinationPath $zipPath
           "path=$zipPath" >> $env:GITHUB_OUTPUT
 
@@ -443,15 +455,25 @@ jobs:
             echo "::error::Expected exactly one macOS application in $bundle_dir."
             exit 1
           fi
-          for license in NotoSansJP-OFL.txt NotoEmoji-OFL.txt THIRD_PARTY_NOTICES.txt; do
+          artifact_dir="$RUNNER_TEMP/tauri-artifacts"
+          mkdir -p "$artifact_dir"
+
+
+
+
+
+
+
+
+
+
+          for license in "NotoSansJP-OFL.txt" "NotoEmoji-OFL.txt" "THIRD_PARTY_NOTICES.txt"; do
             resource="${applications[0]}/Contents/Resources/licenses/$license"
             if [ ! -f "$resource" ] || ! cmp -s "src/assets/$license" "$resource"; then
               echo "::error::Missing or different macOS license resource: $resource"
               exit 1
             fi
           done
-          artifact_dir="$RUNNER_TEMP/tauri-artifacts"
-          mkdir -p "$artifact_dir"
           ditto -c -k --keepParent "${applications[0]}" \
             "$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip"
           echo "path=$artifact_dir/$ZIP_PREFIX-$ARTIFACT_PLATFORM.zip" >> "$GITHUB_OUTPUT"
@@ -472,11 +494,15 @@ jobs:
     if: ${{ always() && needs.preflight.result == 'success' && ((needs.preflight.outputs.needs_build == 'false' && needs.quality.result == 'skipped' && needs.build.result == 'skipped') || (needs.preflight.outputs.needs_build == 'true' && needs.quality.result == 'success' && needs.build.result == 'success')) }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout release commit
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: true
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Verify numbering commit and read publication data
         env:
@@ -503,7 +529,7 @@ jobs:
           set -euo pipefail
           artifact_dir="$RUNNER_TEMP/release-assets"
           if [ "$(find "$artifact_dir" -maxdepth 1 -type f | wc -l)" -ne 3 ]; then
-            echo "::error::Expected exactly three distribution ZIPs."
+            echo "::error::Unexpected number of distribution ZIPs."
             exit 1
           fi
           for platform in windows-x64 windows-arm64 macos-arm64; do
@@ -684,6 +710,18 @@ jobs:
 
 
           }
+          verify_release_assets() {
+            jq -e --arg tag "$TAG" --argjson id "$release_id" \
+              --argjson draft "$1" --argjson prerelease "$IS_PRERELEASE" \
+              --arg names "$RELEASE_ASSET_NAMES" \
+              '.id == $id and .tag_name == $tag and .draft == $draft and
+               ($draft or .prerelease == $prerelease) and (.assets | type == "array") and
+               (.assets as $assets | all($names | split("|")[];
+                 . as $name | any($assets[];
+                   .name == $name and .state == "uploaded" and
+                   (.size | type == "number" and . > 0))))' \
+              "$RELEASE_RESPONSE" > /dev/null
+          }
           inspect_release_state
 
           if [ "$release_exists" != "true" ]; then
@@ -695,7 +733,6 @@ jobs:
             # Retain the created draft identity; it may not appear in the listing yet.
             gh api --method POST "/repos/$GITHUB_REPOSITORY/releases" \
               -f tag_name="$TAG" -f name="$TAG" \
-              -f body="Tauri application ZIPs for Windows x64, Windows ARM64, and macOS ARM64." \
               -F draft=true -F prerelease="$IS_PRERELEASE" -f make_latest=false \
               > "$RELEASE_RESPONSE"
             if ! release_id="$(jq -er '.id | select(type == "number" and . > 0 and floor == .)' "$RELEASE_RESPONSE")" \
@@ -740,21 +777,23 @@ jobs:
           done
 
           gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
-          if ! jq -e --arg tag "$TAG" --argjson id "$release_id" \
-            --arg names "$RELEASE_ASSET_NAMES" \
-            '.id == $id and .tag_name == $tag and .draft == true and
-             (.assets as $assets | all($names | split("|")[];
-               . as $name | any($assets[];
-                 .name == $name and .state == "uploaded" and
-                 (.size | type == "number" and . > 0))))' \
-            "$RELEASE_RESPONSE" > /dev/null; then
+          if ! verify_release_assets true; then
             echo "::error::Draft GitHub Release $TAG is not ready for publication."
             exit 1
           fi
+          notes_file="$RUNNER_TEMP/tauri-release-notes.md"
+          python3 -I .github/scripts/release.py notes > "$notes_file"
           gh api --method PATCH "/repos/$GITHUB_REPOSITORY/releases/$release_id" \
+            -F "body=@$notes_file" \
             -F draft=false \
             -F prerelease="$IS_PRERELEASE" \
             -f make_latest=false
+
+          gh api "/repos/$GITHUB_REPOSITORY/releases/$release_id" > "$RELEASE_RESPONSE"
+          if ! verify_release_assets false; then
+            echo "::error::GitHub Release $TAG is not published with all required Tauri ZIPs."
+            exit 1
+          fi
 
   promote-latest:
     env:
@@ -768,11 +807,15 @@ jobs:
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.publish.result == 'success' && needs.preflight.outputs.is_prerelease == 'false' }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout main event commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.preflight.outputs.release_sha }}
+          # Pin the control code without moving the fetched origin/main ref.
+          ref: ${{ github.sha }}
           fetch-depth: 0
+          persist-credentials: true
+      - name: Verify and checkout numbering commit
+        run: python -I .github/scripts/release.py checkout-numbered
 
       - name: Verify numbering commit and read publication data
         env:
