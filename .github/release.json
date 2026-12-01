@@ -1,6 +1,7 @@
 {
   "version": {
     "scheme": "semver",
+
     "sources": [
       {
         "path": "package.json",
@@ -35,6 +36,7 @@
         "path": "src-tauri/Cargo.lock",
         "format": "toml-lock",
         "package": "mizu-pairrank",
+
         "optional": true
       }
     ]
