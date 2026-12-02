@@ -79,7 +79,7 @@ export function generateNotices(root = repository) {
     throw new Error("pdfmake bundle changed: review and update the offline licensing inputs");
   }
   const map = JSON.parse(sourceMap.toString("utf8"));
-  const names = new Set(["webpack", "base64-arraybuffer"]);
+  const names = new Set(["webpack"]);
   for (const source of map.sources) {
     for (const suffix of source.split("/node_modules/").slice(1)) {
       const parts = suffix.split("/");
@@ -111,18 +111,6 @@ export function generateNotices(root = repository) {
       {
         source: `pdfmake@${pdfmake.version}/build/pdfmake.js.map`,
         text: [...retained].sort().join("\n\n"),
-      },
-    ],
-  });
-  sections.push({
-    label: "SVG-to-PDFKit (vendored by pdfmake)",
-    records: [
-      {
-        source: `pdfmake@${pdfmake.version}/src/3rd-party/svg-to-pdfkit/LICENSE`,
-        text: readFileSync(
-          resolve(root, "node_modules/pdfmake/src/3rd-party/svg-to-pdfkit/LICENSE"),
-          "utf8",
-        ),
       },
     ],
   });

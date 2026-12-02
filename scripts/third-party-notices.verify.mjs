@@ -24,6 +24,7 @@ function fixture(t) {
   const packages = {
     "node_modules/pdfmake": { version: "fixture", integrity: "pinned" },
     "node_modules/runtime": { version: "1.0.0" },
+    "node_modules/@pdfmake/svg-to-pdfkit": { version: "0.2.0" },
     "node_modules/development": { version: "1.0.0", dev: true },
   };
   for (const [path, entry] of Object.entries(packages)) {
@@ -35,21 +36,23 @@ function fixture(t) {
     write(`${path}/LICENSE`, license);
   }
   const map = {
-    sources: ["webpack://pdfmake/./node_modules/runtime/index.js"],
-    sourcesContent: ["/* Copyright original author */"],
+    sources: [
+      "webpack://pdfmake/./node_modules/runtime/index.js",
+      "webpack://pdfmake/./node_modules/@pdfmake/svg-to-pdfkit/src/index.js",
+    ],
+    sourcesContent: ["/* Copyright original author */", "export default function () {}"],
   };
   const bundle = "fixture bundled code";
   const sourceMap = JSON.stringify(map);
   write("node_modules/pdfmake/build/pdfmake.js", bundle);
   write("node_modules/pdfmake/build/pdfmake.js.map", sourceMap);
-  write("node_modules/pdfmake/src/3rd-party/svg-to-pdfkit/LICENSE", license);
   const record = { source: "fixture upstream license", text: license };
   const inputs = {
     pdfmakeVersion: "fixture",
     bundleSha256: hash(bundle),
     sourceMapSha256: hash(sourceMap),
     bundlePackages: Object.fromEntries(
-      ["runtime", "webpack", "base64-arraybuffer"].map((name) => [
+      ["runtime", "webpack", "@pdfmake/svg-to-pdfkit"].map((name) => [
         name,
         { license: "MIT", licenseSourceVersion: "fixture", records: [record] },
       ]),
@@ -62,11 +65,12 @@ function fixture(t) {
   return { root, write, writeJson, packages, map, inputs };
 }
 
-test("collects production and vendored attribution while excluding development-only dependencies", (t) => {
+test("collects production and browser-bundled attribution while excluding development-only dependencies", (t) => {
   const { root } = fixture(t);
   const text = generateNotices(root);
   assert.match(text, /runtime@1\.0\.0/);
-  assert.match(text, /SVG-to-PDFKit/);
+  assert.match(text, /@pdfmake\/svg-to-pdfkit@0\.2\.0/);
+  assert.match(text, /@pdfmake\/svg-to-pdfkit \(included in pdfmake@fixture\)/);
   assert.match(text, /Copyright original author/);
   assert.doesNotMatch(text, /development@/);
   assert.equal(

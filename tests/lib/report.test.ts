@@ -314,9 +314,11 @@ describe("saved PDF output", () => {
                 .replace(/^順位画像項目評価σ比較/, ""),
             )
             .join("");
-          expect(text).toContain(state.name);
-          expect(text).toContain(state.tags[0]!.name);
-          expect(text).toContain(state.items[0]!.name);
+          // Fontkit can compose decomposed glyphs in the PDF's text mapping.
+          // Require the same text modulo canonical composition, not compatibility folding.
+          expect(text.normalize("NFC")).toContain(state.name.normalize("NFC"));
+          expect(text.normalize("NFC")).toContain(state.tags[0]!.name.normalize("NFC"));
+          expect(text.normalize("NFC")).toContain(state.items[0]!.name.normalize("NFC"));
           expect(text).not.toContain("\ufffd");
         }
       } finally {
@@ -442,8 +444,8 @@ describe("saved PDF output", () => {
       const pdf = await PDFDocument.load(bytes);
       const text = pageTexts(pdf).join("");
       expect(text).toContain(state.name);
-      expect(text).toContain(state.tags[0]!.name);
-      expect(text).toContain(state.items[0]!.name);
+      expect(text.normalize("NFC")).toContain(state.tags[0]!.name.normalize("NFC"));
+      expect(text.normalize("NFC")).toContain(state.items[0]!.name.normalize("NFC"));
       expect(text).not.toContain("\ufffd");
     }
   });
