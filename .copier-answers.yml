@@ -1,4 +1,4 @@
-_commit: 3937bf1
+_commit: f302345
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -17,7 +17,9 @@ tauri_distribution_licenses:
 - src/assets/NotoEmoji-OFL.txt
 - src/assets/THIRD_PARTY_NOTICES.txt
 tauri_distribution_smoke: false
+tauri_distribution_smoke_script: ''
 tauri_identifier: dev.mizu.pairrank
+tauri_native_pr_distribution: false
 tauri_native_pr_targets:
 - x86_64-pc-windows-msvc
 - aarch64-pc-windows-msvc
