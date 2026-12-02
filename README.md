@@ -11,10 +11,29 @@
 
 - **Windows**: 通常は `-windows-x64.zip` で終わる ZIP、ARM搭載PCは `-windows-arm64.zip` で終わる ZIP を選び、展開したフォルダー内のアプリ（`.exe`）を起動します。
 - **macOS（Apple Silicon）**: `-macos-arm64.zip` で終わる ZIP を選び、展開した `Mizu Pairrank.app` を「アプリケーション」フォルダーに移して起動します。
+- **Linux（x86_64）**: `mizu-pairrank-<バージョン>-linux-x86_64.zip` を選び、下の手順で起動します。
 
 macOS で ZIP から旧版を更新する場合は、旧版を終了してから新しいアプリを配置してください。新しいアプリで既存のリストを開けることを確認したら、旧 `mizu-pairrank.app` は取り除けます。データは「ドキュメント」内の `mizu-pairrank` フォルダーにあります。
 
 画像検索の設定は任意です。画像なしでも、手元の画像を登録しても使えます。
+
+### Linux での起動
+
+Linux 版は Ubuntu 22.04 x64 でビルドしています。Ubuntu 22.04 のデスクトップ環境で、WebKitGTK 4.1 と GTK 3 のランタイムをインストールしてください。
+
+```bash
+sudo apt update
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 xdg-user-dirs
+```
+
+ZIP を展開し、展開したフォルダーで次のコマンドを実行します。
+
+```bash
+chmod +x mizu-pairrank
+./mizu-pairrank
+```
+
+データは XDG のドキュメントフォルダー内の `mizu-pairrank` に保存します。ドキュメントフォルダーが未設定の場合は、起動前に `xdg-user-dirs-update` を実行してください。
 
 ## 使い方
 
