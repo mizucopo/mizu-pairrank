@@ -24,6 +24,16 @@ describe("native error presentation", () => {
     );
   });
 
+  it("explains credential verification and preserved values in English", () => {
+    setLanguagePreference("en");
+    expect(
+      localizeBackendError("保存された資格情報の形式が不正です。既存の値は保持されています。"),
+    ).toBe("The saved credential format is invalid. Existing values have been preserved.");
+    expect(localizeBackendError("資格情報の削除を確認できませんでした。再試行してください。")).toBe(
+      "Could not verify that the credentials were deleted. Try again.",
+    );
+  });
+
   it("distinguishes image retrieval failures from empty search results in English", () => {
     setLanguagePreference("en");
     expect(

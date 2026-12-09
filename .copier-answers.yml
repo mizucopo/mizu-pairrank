@@ -1,4 +1,4 @@
-_commit: 74571ef
+_commit: 024e89c
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -12,6 +12,9 @@ project_name: mizu-pairrank
 project_version: 0.7.0
 repo_template_policy_ruleset_source: false
 rust_version: stable
+tauri_credential_contract: true
+tauri_credential_legacy_migration: false
+tauri_credential_retired_cleanup: false
 tauri_distribution_licenses:
 - src/assets/NotoSansJP-OFL.txt
 - src/assets/NotoEmoji-OFL.txt
@@ -33,6 +36,9 @@ tauri_release_targets:
 - x86_64-pc-windows-msvc
 - aarch64-pc-windows-msvc
 - aarch64-apple-darwin
+tauri_updater_public_key: ''
+tauri_updater_repository: ''
+tauri_updater_targets: []
 tauri_version: 0.7.0
 use_chrome_extension: false
 use_dependabot_docker_compose: false

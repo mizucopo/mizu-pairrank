@@ -968,8 +968,7 @@ impl ImageService {
         })
         .await
         .map_err(|_| "APIキーを取得できませんでした。".to_owned())?;
-        let key =
-            key?.ok_or_else(|| "選択した検索サービスのAPIキーを設定してください。".to_owned())?;
+        let key = crate::credentials::require_api_key(key)?;
         let payload = self.transport.search(provider, &key, query).await?;
         let seeds = parse_search_response(provider, &payload)?;
         Ok((seeds, _search))
@@ -3721,6 +3720,39 @@ mod tests {
                 (SearchProvider::Brave, "keyring read failed".to_owned()),
                 (SearchProvider::Ollama, "keyring read failed".to_owned()),
             ])
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn checking_settings_never_reads_or_deletes_legacy_credentials() {
+        let (_directory, mut service, _) = service(Ok(Vec::new()), vec![]);
+        let store = Arc::new(crate::credentials::bundle::tests::Fake::default());
+        store.seed("brave-image-search", "legacy-dummy");
+        service.credentials = store.clone();
+
+        // The normal settings check is user initiated; constructing the product
+        // service must also leave the old item untouched.
+        assert_eq!(store.legacy_accesses(), 0);
+        let settings = service.settings().await.unwrap();
+        assert!(!settings.brave_configured);
+        assert_eq!(store.legacy_accesses(), 0);
+        assert_eq!(store.item_count(), 1);
+        service
+            .set_api_key(SearchProvider::Brave, "new-dummy".into())
+            .await
+            .unwrap();
+        assert!(service.settings().await.unwrap().brave_configured);
+        service
+            .set_api_key(SearchProvider::Brave, String::new())
+            .await
+            .unwrap();
+        assert!(!service.settings().await.unwrap().brave_configured);
+        assert_eq!(store.item_count(), 1);
+        assert_eq!(store.legacy_accesses(), 0);
+        assert_eq!(
+            store.legacy_value("brave-image-search").as_deref(),
+            Some("legacy-dummy")
         );
     }
 

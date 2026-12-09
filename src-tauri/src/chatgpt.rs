@@ -1238,7 +1238,7 @@ mod tests {
             let prepared = Arc::new(crate::storage::PreparedAppData::open(root.clone()).unwrap());
             Self {
                 root,
-                locking: crate::credentials::SystemCredentials::new(prepared),
+                locking: crate::credentials::SystemCredentials::for_test(prepared),
             }
         }
     }
@@ -1438,7 +1438,7 @@ mod tests {
             }
         }
 
-        fn client(&self, credentials: Arc<MemoryCredentials>) -> ChatGptClient {
+        fn client(&self, credentials: Arc<dyn CredentialStore>) -> ChatGptClient {
             let mut client = ChatGptClient::new(credentials);
             client.discovery_url = format!("{}/.well-known/openid-configuration", self.origin);
             client.endpoint_origin = self.origin.clone();
@@ -1660,6 +1660,47 @@ mod tests {
             .unwrap();
         assert_eq!(retained.refresh_token, other.refresh_token);
         assert_eq!(registry.active_profile, Some(saved_session().id));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn logout_uses_new_store_without_reading_old_session() {
+        let _test = TEST_GATE.lock().await;
+        let server = FixtureServer::start().await;
+        let credentials = Arc::new(crate::credentials::bundle::tests::Fake::default());
+        let session = saved_session();
+        let registry = Registry {
+            active_profile: Some(session.id.clone()),
+            profiles: vec![session],
+            ..Registry::default()
+        };
+        let old_record = registry_record(&registry).unwrap();
+        credentials.seed("chatgpt-image-search-session", &old_record);
+        let client = server.client(credentials.clone());
+        assert!(client.load_session().unwrap().is_none());
+        credentials
+            .set(
+                CredentialKind::ApiKey(crate::images::SearchProvider::Brave),
+                "dummy-brave-key",
+            )
+            .unwrap();
+        client.save_session(&saved_session()).unwrap();
+        assert!(client.load_session().unwrap().unwrap().connected());
+        client.disconnect().await.unwrap();
+        let logged_out = client.load_session().unwrap().unwrap();
+        assert!(logged_out.access_token.is_none());
+        assert!(logged_out.refresh_token.is_none());
+        assert_eq!(
+            credentials
+                .get(CredentialKind::ApiKey(crate::images::SearchProvider::Brave))
+                .unwrap()
+                .as_deref(),
+            Some("dummy-brave-key")
+        );
+        credentials.seed("chatgpt-image-search-session", &old_record);
+        let after_retry = client.load_session().unwrap().unwrap();
+        assert!(after_retry.access_token.is_none());
+        assert!(after_retry.refresh_token.is_none());
     }
 
     #[tokio::test]
@@ -2696,11 +2737,11 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let prepared =
             Arc::new(crate::storage::PreparedAppData::open(root.path().to_owned()).unwrap());
-        let locking = crate::credentials::SystemCredentials::new(prepared.clone());
+        let locking = crate::credentials::SystemCredentials::for_test(prepared.clone());
         let existing_process = locking.lock_session().unwrap();
         let (started, observed) = tokio::sync::oneshot::channel();
         let credentials = Arc::new(WaitingCredentials {
-            locking: crate::credentials::SystemCredentials::new(prepared),
+            locking: crate::credentials::SystemCredentials::for_test(prepared),
             started: StdMutex::new(Some(started)),
         });
         let capacity = Arc::new(tokio::sync::Semaphore::new(1));
@@ -2731,7 +2772,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let prepared =
             Arc::new(crate::storage::PreparedAppData::open(root.path().to_owned()).unwrap());
-        let credentials = Arc::new(crate::credentials::SystemCredentials::new(prepared));
+        let credentials = Arc::new(crate::credentials::SystemCredentials::for_test(prepared));
         let guard = SessionGuard {
             _local: Arc::clone(&SESSION_GATE).lock_owned().await,
             _process: credentials.lock_session().unwrap(),
