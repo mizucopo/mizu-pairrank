@@ -281,6 +281,27 @@ export const backendEn: Record<string, string> = {
     "Could not receive the ChatGPT sign-in response.",
   "ChatGPT接続を他のアプリプロセスと同期できませんでした。":
     "Could not synchronize the ChatGPT connection with other app processes.",
+  "資格情報を他のアプリプロセスと同期できませんでした。":
+    "Could not synchronize credentials with other app processes.",
+  "資格情報の共有ロックの利用者を確認できませんでした。":
+    "Could not identify the user for the shared credential lock.",
+  "資格情報の共有ロックの利用者が見つかりません。":
+    "The user for the shared credential lock was not found.",
+  "資格情報の共有ロックの保存先が不正です。": "The shared credential lock location is invalid.",
+  "資格情報の共有ロックを準備できませんでした。": "Could not prepare the shared credential lock.",
+  "資格情報のロック保存先を確認できませんでした。":
+    "Could not verify the credential lock location.",
+  "資格情報のロックを開けませんでした。": "Could not open the credential lock.",
+  "資格情報のロックを確認できませんでした。": "Could not verify the credential lock.",
+  "資格情報のロックが不正です。": "The credential lock is invalid.",
+  "資格情報のロック保存先が差し替えられました。": "The credential lock location was replaced.",
+  "資格情報の保存先が不正です。": "The credential storage location is invalid.",
+  "保存された資格情報の形式が不正です。既存の値は保持されています。":
+    "The saved credential format is invalid. Existing values have been preserved.",
+  "資格情報の削除を確認できませんでした。再試行してください。":
+    "Could not verify that the credentials were deleted. Try again.",
+  "資格情報の保存を確認できませんでした。再試行してください。":
+    "Could not verify that the credentials were saved. Try again.",
   "OSの資格情報ストアを開けませんでした。": "Could not open the operating system credential store.",
   "ChatGPT接続のプロセス間ロックを開けませんでした。":
     "Could not open the ChatGPT connection inter-process lock.",

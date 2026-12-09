@@ -269,7 +269,8 @@ impl SystemCredentials {
         if !metadata.is_file() || metadata.len() != 0 {
             return Err("資格情報のロックが不正です。".to_owned());
         }
-        let guard = CredentialSessionLock::acquire(file)?;
+        let guard = CredentialSessionLock::acquire(file)
+            .map_err(|_| "資格情報を他のアプリプロセスと同期できませんでした。".to_owned())?;
         lock_data
             .verify()
             .map_err(|_| "資格情報のロック保存先が差し替えられました。".to_owned())?;
