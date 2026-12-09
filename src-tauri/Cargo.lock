@@ -2331,6 +2331,7 @@ dependencies = [
  "image",
  "keyring",
  "libc",
+ "nix 0.31.3",
  "puruspe",
  "rand 0.10.4",
  "reqwest 0.12.28",

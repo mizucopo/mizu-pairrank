@@ -243,6 +243,24 @@ mod tests {
     }
 
     #[test]
+    fn maximum_size_session_survives_replacement_and_removes_old_parts() {
+        let store = MockChunks::default();
+        let record = "x".repeat(MAX_SESSION_BYTES);
+        set(&store, &record).unwrap();
+        assert_eq!(get(&store).unwrap().as_deref(), Some(record.as_str()));
+        let first = manifest(&store).unwrap().unwrap();
+        assert_eq!(first.chunk_count, MAX_SESSION_BYTES.div_ceil(CHUNK_BYTES));
+
+        let replacement = "y".repeat(MAX_SESSION_BYTES);
+        set(&store, &replacement).unwrap();
+        assert_eq!(get(&store).unwrap().as_deref(), Some(replacement.as_str()));
+        let active = manifest(&store).unwrap().unwrap();
+        let records = store.records.lock().unwrap();
+        assert_eq!(records.len(), active.chunk_count + 1);
+        assert!((0..first.chunk_count).all(|index| !records.contains_key(&first.account(index))));
+    }
+
+    #[test]
     fn partial_write_failure_keeps_old_pointer_and_cleans_new_parts() {
         let store = MockChunks::default();
         set(&store, "previous").unwrap();

@@ -968,8 +968,7 @@ impl ImageService {
         })
         .await
         .map_err(|_| "APIキーを取得できませんでした。".to_owned())?;
-        let key =
-            key?.ok_or_else(|| "選択した検索サービスのAPIキーを設定してください。".to_owned())?;
+        let key = crate::credentials::require_api_key(key)?;
         let payload = self.transport.search(provider, &key, query).await?;
         let seeds = parse_search_response(provider, &payload)?;
         Ok((seeds, _search))
