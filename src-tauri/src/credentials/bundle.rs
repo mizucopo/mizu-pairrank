@@ -158,6 +158,15 @@ pub(crate) mod tests {
                 .records
                 .insert(account.into(), value.into());
         }
+        pub(crate) fn legacy_accesses(&self) -> usize {
+            self.state.lock().unwrap().legacy_accesses
+        }
+        pub(crate) fn legacy_value(&self, account: &str) -> Option<String> {
+            self.state.lock().unwrap().records.get(account).cloned()
+        }
+        pub(crate) fn item_count(&self) -> usize {
+            self.state.lock().unwrap().records.len()
+        }
         pub(crate) fn locked_get(&self, account: &str) -> Result<Option<String>, String> {
             let _guard = self.lock.lock().unwrap();
             get(self, account)
@@ -175,13 +184,9 @@ pub(crate) mod tests {
         fake.locked_set(ACCOUNTS[0], "new-value").unwrap();
         fake.locked_set(ACCOUNTS[0], "").unwrap();
         assert_eq!(fake.locked_get(ACCOUNTS[0]).unwrap(), None);
-        let state = fake.state.lock().unwrap();
-        assert_eq!(state.records.len(), 1);
-        assert_eq!(
-            state.records.get(ACCOUNTS[0]).map(String::as_str),
-            Some("old-value")
-        );
-        assert_eq!(state.legacy_accesses, 0);
+        assert_eq!(fake.item_count(), 1);
+        assert_eq!(fake.legacy_value(ACCOUNTS[0]).as_deref(), Some("old-value"));
+        assert_eq!(fake.legacy_accesses(), 0);
     }
     #[test]
     fn large_session_and_individual_purposes_round_trip() {
