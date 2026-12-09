@@ -116,7 +116,7 @@ pub(crate) mod tests {
         state: Mutex<State>,
         lock: Mutex<()>,
     }
-    impl Store for Fake {
+    impl Store for &Fake {
         fn read(&self, account: &str) -> Result<Option<String>, String> {
             let mut state = self.state.lock().unwrap();
             if account != BUNDLE_ACCOUNT {
@@ -169,11 +169,11 @@ pub(crate) mod tests {
         }
         pub(crate) fn locked_get(&self, account: &str) -> Result<Option<String>, String> {
             let _guard = self.lock.lock().unwrap();
-            get(self, account)
+            Engine::new(self).get(account)
         }
         pub(crate) fn locked_set(&self, account: &str, value: &str) -> Result<(), String> {
             let _guard = self.lock.lock().unwrap();
-            set(self, account, value)
+            Engine::new(self).set(account, value)
         }
     }
     #[test]
