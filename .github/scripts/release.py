@@ -116,6 +116,25 @@ def version_key(version, scheme):
     return core, 0, identifiers
 
 
+def policy_version_key(policy, version):
+    config = policy["version"]
+    scheme = config["scheme"]
+    if scheme != "upstream-revision":
+        return version_key(version, scheme)
+    if config.get("upstream_format") != "semver-python":
+        return version_key(version, "semver")
+    match = (
+        re.fullmatch(
+            r"([0-9][0-9A-Za-z.-]*)-python([1-9][0-9]*)\.(0|[1-9][0-9]*)", version
+        )
+        if isinstance(version, str)
+        else None
+    )
+    require(match, f"Invalid upstream version with Python variant: {version}")
+    upstream, major, minor = match.groups()
+    return (*version_key(upstream, "semver"), int(major), int(minor))
+
+
 def bump(version, level, scheme):
     require(level in LEVELS, f"Unsupported release level: {level}")
     version_key(version, scheme)
@@ -157,23 +176,12 @@ def revision_number(value):
 
 def publication(policy, version, revision=None):
     spec = policy["publication"]
-    source_commit = spec.get("tag_source_commit") is True
     if revision is not None:
-        if source_commit:
-            require(
-                re.fullmatch(r"r[0-9]+", revision),
-                "Invalid authored image revision",
-            )
-        else:
-            revision_number(revision)
+        revision_number(revision)
     context = {
         "version": version,
         "revision": revision or "r0",
-        "revision_suffix": (
-            f"-{revision}"
-            if revision is not None and (source_commit or revision != "r0")
-            else ""
-        ),
+        "revision_suffix": f"-{revision}" if revision not in (None, "r0") else "",
     }
     try:
         tag = spec["release_tag"].format_map(context)
@@ -222,11 +230,12 @@ def publication(policy, version, revision=None):
         "release_paths": spec["release_paths"],
         "latest_image": spec.get("latest_image"),
         "github_release": spec["github_release"],
+        # Historical numbering records may carry an explicit classification.
         "is_prerelease": (
             spec["github_release_prerelease"]
             if "github_release_prerelease" in spec
             else policy["version"]["scheme"] != "chrome"
-            and version_key(version, "semver")[1] == 0
+            and policy_version_key(policy, version)[1] == 0
         ),
     }
 
@@ -246,8 +255,8 @@ def choose(
     scheme = policy["version"]["scheme"]
     if scheme == "upstream-revision":
         version = input_version or base_version
-        precedence = version_key(version, "semver")
-        base_precedence = version_key(base_version, "semver")
+        precedence = policy_version_key(policy, version)
+        base_precedence = policy_version_key(policy, base_version)
         require(precedence >= base_precedence, "Upstream version would decrease")
         floor = (
             revision_number(base_revision or "r0") + 1
@@ -606,8 +615,6 @@ class Git:
 def read_version(git, tree, policy, allow_missing=False, allow_legacy_prefix=False):
     specs = policy["version"]["sources"]
     require(specs, "No version sources declared")
-    scheme = policy["version"]["scheme"]
-    scheme = "semver" if scheme == "upstream-revision" else scheme
     values = []
     for spec in specs:
         blob = git.blob(tree, spec["path"], allow_missing)
@@ -632,12 +639,12 @@ def read_version(git, tree, policy, allow_missing=False, allow_legacy_prefix=Fal
             value = value.removeprefix("v")
         if allow_missing:
             # A new field may be absent; existing fields must still be valid.
-            version_key(value, scheme)
+            policy_version_key(policy, value)
         values.append(value)
     require(len(set(values)) <= 1, "Declared version sources disagree")
     if len(values) != len(specs):
         return None
-    version_key(values[0], scheme)
+    policy_version_key(policy, values[0])
     return values[0]
 
 
@@ -1091,19 +1098,17 @@ def policy_at(git, commit):
         "release.json requires version and publication only",
     )
     version = policy["version"]
-    if "revision_policy" in version:
+    if "upstream_format" in version:
         require(
-            version["revision_policy"] == "authored"
-            and version["scheme"] == "upstream-revision"
-            and version.get("revision_path"),
-            "Authored revisions require an upstream-revision path",
+            version["scheme"] == "upstream-revision"
+            and version["upstream_format"] in ("semver", "semver-python"),
+            "Invalid upstream_format for automatic upstream-revision",
         )
     if "initial_revision_zero" in version:
         require(
             type(version["initial_revision_zero"]) is bool
             and version["scheme"] == "upstream-revision"
-            and version.get("revision_path")
-            and version.get("revision_policy") != "authored",
+            and version.get("revision_path"),
             "initial_revision_zero requires a numbered upstream-revision path",
         )
     if "github_release_prerelease" in policy["publication"]:
@@ -1654,6 +1659,11 @@ def preparation_input(git, gh, run_id, control_commit=None):
     if last and last.get("tag_marker"):
         verify_tag_snapshot(git, last)
     policy = policy_at(git, main)
+    require(
+        policy["version"].get("revision_policy") != "authored"
+        and policy["publication"].get("tag_source_commit") is not True,
+        "Legacy Docker publication settings cannot be used for new releases",
+    )
     input_commits = None
     if (
         os.environ.get("GITHUB_EVENT_NAME") == "push"
@@ -1662,13 +1672,6 @@ def preparation_input(git, gh, run_id, control_commit=None):
         input_commits = pending_release_input_commits(git, main, last, policy)
         if not input_commits:
             return None
-    if policy["version"].get("revision_policy") == "authored":
-        # A fresh manual run can resume the exact current frozen publication.
-        if last and last["commit"] == main:
-            if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
-                return {"record": last}
-            return None
-        return {"main": main, "authored": True}
     introduction = None
     if last:
         boundary = numbering_source(last)
@@ -1750,72 +1753,21 @@ def intent(git, gh, run_id, control_commit=None):
     return {"publish": "true"}
 
 
-def uses_tauri_version_sources(policy):
-    version = policy["version"]
-    sources = version["sources"]
-    return (
-        version["scheme"] == "semver"
-        and {"path": "src-tauri/tauri.conf.json", "format": "json", "key": ["version"]}
-        in sources
-        and {
-            "path": "src-tauri/Cargo.toml",
-            "format": "toml",
-            "key": ["package", "version"],
-        }
-        in sources
-    )
-
-
-def chrome_to_semver(version):
-    major, minor, patch, fourth = version_key(version, "chrome")
-    require(
-        fourth == 0,
-        f"Cannot convert Chrome version {version} to SemVer: "
-        "the fourth component must be zero",
-    )
-    return f"{major}.{minor}.{patch}"
-
-
 def numbered_baseline_version(git, last, policy):
     version = policy["version"]
-    tauri = uses_tauri_version_sources(policy)
-    use_recorded_sources = version.get("use_recorded_version_sources") is True
-    if tauri or use_recorded_sources:
+    if version.get("use_recorded_version_sources") is True:
         recorded_policy = policy_at(git, last["commit"])
-        recorded_scheme = recorded_policy["version"]["scheme"]
-        if tauri and recorded_scheme == "chrome":
-            # records() already checked the numbered snapshot against the trailer.
-            # The Chrome source may predate that increment, but must also agree.
-            source = read_version(git, last["Source"], recorded_policy)
-            numbered = last["Version"]
-            require(
-                version_key(source, "chrome") <= version_key(numbered, "chrome"),
-                f"Chrome numbering record {numbered} precedes "
-                f"its source version {source}",
-            )
-            return chrome_to_semver(numbered)
-        if use_recorded_sources and recorded_scheme == version["scheme"]:
+        if recorded_policy["version"]["scheme"] == version["scheme"]:
             policy = recorded_policy
     return read_version(git, last["commit"], policy)
 
 
 def initial_baseline_version(git, baseline, introduction, policy):
-    introductory_policy = (
-        policy_at(git, introduction) if uses_tauri_version_sources(policy) else None
-    )
-    chrome_to_tauri = (
-        introductory_policy is not None
-        and introductory_policy["version"]["scheme"] == "chrome"
-    )
     baseline_policy = policy
-    if introductory_policy is not None and (
-        chrome_to_tauri
-        or (
-            policy["version"].get("use_recorded_version_sources") is True
-            and introductory_policy["version"]["scheme"] == policy["version"]["scheme"]
-        )
-    ):
-        baseline_policy = introductory_policy
+    if policy["version"].get("use_recorded_version_sources") is True:
+        introductory_policy = policy_at(git, introduction)
+        if introductory_policy["version"]["scheme"] == policy["version"]["scheme"]:
+            baseline_policy = introductory_policy
     version = read_version(
         git,
         baseline,
@@ -1826,11 +1778,7 @@ def initial_baseline_version(git, baseline, introduction, policy):
     if version is None:
         # Preserve the adoption value even when unlabeled PRs defer publication.
         baseline = introduction
-        version = read_version(
-            git, baseline, introductory_policy or policy_at(git, baseline)
-        )
-    if chrome_to_tauri:
-        version = chrome_to_semver(version)
+        version = read_version(git, baseline, policy_at(git, baseline))
     return baseline, version
 
 
@@ -1851,65 +1799,51 @@ def prepare(git, gh, run_id, control_commit=None, *, tag_trailers=None):
             if revision_path
             else None
         )
-        if candidate.get("authored"):
-            # Adopt the version/revision already committed by the project.
-            # Preserve source bytes and bind the selected tags to the usual
-            # numbering record even when the resulting tree is unchanged.
-            plan = publication(policy, version, revision)
-            require(
-                not remote_collisions(gh, plan),
-                "Authored tag or image already exists; declare an unused revision",
-            )
-            tree = git.text("rev-parse", main + "^{tree}").strip()
-            numbers = []
+        number = candidate["pr"]["number"]
+        level, last = candidate["level"], candidate["last"]
+        baseline = candidate["baseline"]
+        if last:
+            base_version = numbered_baseline_version(git, last, policy)
         else:
-            numbers = [candidate["pr"]["number"]]
-            level, last = candidate["level"], candidate["last"]
-            baseline = candidate["baseline"]
-            if last:
-                base_version = numbered_baseline_version(git, last, policy)
-            else:
-                baseline, base_version = initial_baseline_version(
-                    git, baseline, candidate["introduction"], policy
-                )
-            base_revision = (
-                (git.blob(baseline, revision_path, True) or b"r0").decode().strip()
-                if baseline and revision_path
-                else revision
+            baseline, base_version = initial_baseline_version(
+                git, baseline, candidate["introduction"], policy
             )
-            last_source_version = base_version
-            if last and last.get("tag_marker"):
-                source_policy = policy_at(git, last["Source"])
-                last_source_version = read_version(git, last["Source"], source_policy)
-            explicit = (
-                version
-                if not revision_path and version != last_source_version
-                else None
-            )
-            # The seed revision is not a release record. For projects that
-            # formerly reserved the bare tag, probe r0 first on the initial run
-            # while retaining an explicitly seeded rN and any prior history.
-            zero_seed = policy["version"].get("initial_revision_zero", False)
-            initial = last is None and zero_seed
-            version, revision, plan = choose(
-                policy,
-                base_version,
-                level,
-                explicit,
-                lambda p: remote_collisions(gh, p),
-                base_revision=base_revision,
-                input_version=version,
-                explicit_revision=revision
-                if revision_path and (revision != base_revision or initial)
-                else None,
-                initial=initial,
-            )
-            tree = update_versions(git, main, policy, version, revision)
+        base_revision = (
+            (git.blob(baseline, revision_path, True) or b"r0").decode().strip()
+            if baseline and revision_path
+            else revision
+        )
+        last_source_version = base_version
+        if last and last.get("tag_marker"):
+            source_policy = policy_at(git, last["Source"])
+            last_source_version = read_version(git, last["Source"], source_policy)
+        explicit = (
+            version if not revision_path and version != last_source_version else None
+        )
+        # The seed revision is not a release record. For projects that
+        # formerly reserved the bare tag, probe r0 first on the initial run
+        # while retaining an explicitly seeded rN and any prior history.
+        zero_seed = policy["version"].get("initial_revision_zero", False)
+        initial = last is None and zero_seed
+        version, revision, plan = choose(
+            policy,
+            base_version,
+            level,
+            explicit,
+            lambda p: remote_collisions(gh, p),
+            base_revision=base_revision,
+            input_version=version,
+            explicit_revision=revision
+            if revision_path and (revision != base_revision or initial)
+            else None,
+            initial=initial,
+        )
+        tree = update_versions(git, main, policy, version, revision)
         message = (
             f"chore(release): {plan['release_tag']}\n\nRepo-Template-Release: 1\n"
             f"Release-Source: {main}\nRelease-Run: {run_id}\n"
             f"Release-Tag: {plan['release_tag']}\n"
-            f"Release-Version: {version}\nRelease-PRs: {','.join(map(str, numbers))}\n"
+            f"Release-Version: {version}\nRelease-PRs: {number}\n"
         )
         commit = git.commit(tree, main, message)
         tag_name = plan["release_tag"]
@@ -2138,8 +2072,9 @@ def release_notes(git, gh, plan, releases, supplement=""):
 
 
 def draft_release_notes(git, gh, plan, body):
-    if body.startswith(DRAFT_SUPPLEMENT):
-        supplement = body.removeprefix(DRAFT_SUPPLEMENT)
+    marker, separator, after_marker = body.partition("\n")
+    if separator and marker.rstrip("\r") == DRAFT_SUPPLEMENT.rstrip("\n"):
+        supplement = after_marker
     else:
         # Older drafts stored the API-generated text directly. Keep any text
         # after GitHub's changelog and generate the comparison again.
@@ -2160,7 +2095,7 @@ def draft_release_notes(git, gh, plan, body):
         ):
             supplement = body[link.end() :]
         else:
-            supplement = body
+            return release_notes(git, gh, plan, gh.pages("/releases"), body)
     return release_notes(git, gh, plan, gh.pages("/releases"), supplement)
 
 
