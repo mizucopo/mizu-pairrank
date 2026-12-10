@@ -32,10 +32,6 @@ PR 品質 CI → squash merge → 方式に応じて最新 main を採番 → �
 
 SemVer の core を増やす場合、その core の prerelease も明示できる。例えば 0.2.3 から patch は 0.2.4-rc.1、minor は 0.3.0-rc.1、major は 1.0.0-rc.1 を開始できる。既存 prerelease の patch は次の番号以上を必要とし、同じ番号や前の番号への巻き戻しは拒否する。
 
-Chrome 拡張から Tauri へ移行した後の初回採番は、直近の Chrome 採番記録を SemVer に換算し、対象 PR の分類を適用する。Chrome 版 `2.1.1` から major に分類して移行すると `3.0.0` になる。移行 PR では、Tauri の全 version source を換算後の基準値か、分類の更新幅を満たす明示バージョンに揃える。省略された成分はゼロで埋め、第4成分はゼロの場合に除く。第4成分がゼロ以外の場合や旧ソースと記録に不整合がある場合は採番前に停止する。旧タグと採番履歴は保持する。
-
-初回公開設定が Chrome 方式で採番記録がまだない場合は、設定導入時の基準バージョンを同じ規則で換算する。
-
 Git tag、draft を含む Release、設定した image tag の未使用を確認する。衝突は次の番号へ進むが、認証・通信・照会の失敗を未作成と扱わない。latest は衝突対象にしない。version/manifest と既存 lockfile の version 項目だけを更新する。
 
 採番 commit は元の main を親とし、番号、タグ、対象の PR 一つ、元の SHA、run ID を trailer に記録する。main とタグを一度に push する。競合したら最新 main のマージ済み PR を選び直し、最大三回まで再計算する。保護設定や認証の拒否では停止する。
@@ -62,11 +58,11 @@ Docker Hub の共通 image 照会は、repository-level の権限・可視性確
 
 ## upstream-revision への更新
 
-単一イメージを公開する標準の `Docker Release` でも、`docker_project_version_scheme: upstream-revision` を選ぶと、上流バージョンを変えずに revision だけを自動採番します。既存運用の最初のタグが無サフィックスなら、`docker_project_initial_revision_zero: true` を指定してください。採番済みの履歴がなく、明示的な後続 revision もなければ、初回は `r0`（タグは上流バージョンのまま）から検査します。すでに同じタグがあれば次の未使用 revision を選びます。採番済みの同じ上流バージョンを再公開するときは前の revision から続け、新しい上流バージョンへ更新すると r0 に戻ります。この設定を使わないプロジェクトや、revision をコミットで指定する方式の挙動は変わりません。
+単一イメージを公開する標準の `Docker Release` でも、`docker_project_version_scheme: upstream-revision` を選ぶと、上流バージョンを変えずに revision だけを自動採番します。既存運用の最初のタグが無サフィックスなら、`docker_project_initial_revision_zero: true` を指定してください。採番済みの履歴がなく、明示的な後続 revision もなければ、初回は `r0`（タグは上流バージョンのまま）から検査します。すでに同じタグがあれば次の未使用 revision を選びます。採番済みの同じ上流バージョンを再公開するときは前の revision から続け、新しい上流バージョンへ更新すると r0 に戻ります。
 
 標準の `Docker Release` を既存運用と同じ main push のみに限定するには `docker_release_push_only: true` を指定します。公開前に標準ライブラリのテストを実行する既存プロジェクトは `docker_release_unittest: true` を指定できます。この設定は CI 内で `python3 -B -m unittest discover -s tests -v` を実行し、アプリケーションの Python 設定を有効にしません。
 
-upstream-revision は文書のみ・テストのみを含む、新しい squash-merged PR があれば現在の main 全体を公開する。分類ラベルを要求せず、`publication.release_paths` の差分でも公開を抑止しない。既存の `release_paths` は公開入力の宣言として保持できる。上流 version の採番規則、同じ上流 version の revision 更新、衝突検査、squash 確認と Latest 保護は変わらない。
+既定の upstream-revision は、文書やテストだけの変更でも、新しい squash-merged PR があれば現在の main 全体を分類ラベルなしで公開する。既存の `release_paths` は公開入力の宣言として保持できる。上流 version の採番規則、同じ上流 version の revision 更新、衝突検査、squash 確認と Latest 保護は変わらない。
 
 既存の upstream-revision 利用先は、repo-template の変更が main に取り込まれた後、clean な非 main branch で `copier update --trust --defaults --vcs-ref HEAD` を行う。共通 `release.py`、分類 workflow、CONTRIBUTING.md、PR テンプレート、公開手順の差分・競合を確認し、製品の品質 gate を実行する。version.scheme、version source、revision、公開先と tag 形式は製品の既存設定を保持する。共通 script の独自改変や入力一覧の拡張は、この公開方針の移行条件ではない。
 
