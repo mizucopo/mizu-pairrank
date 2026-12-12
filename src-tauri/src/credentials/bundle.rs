@@ -26,22 +26,6 @@ pub(super) trait Store {
     fn remove(&self, account: &str) -> Result<(), String>;
 }
 
-pub(super) struct Engine<S> {
-    store: S,
-}
-
-impl<S: Store> Engine<S> {
-    pub(super) fn new(store: S) -> Self {
-        Self { store }
-    }
-    pub(super) fn get(&self, account: &str) -> Result<Option<String>, String> {
-        get(&self.store, account)
-    }
-    pub(super) fn set(&self, account: &str, value: &str) -> Result<(), String> {
-        set(&self.store, account, value)
-    }
-}
-
 fn invalid() -> String {
     "保存された資格情報の形式が不正です。既存の値は保持されています。".into()
 }
@@ -169,11 +153,11 @@ pub(crate) mod tests {
         }
         pub(crate) fn locked_get(&self, account: &str) -> Result<Option<String>, String> {
             let _guard = self.lock.lock().unwrap();
-            Engine::new(self).get(account)
+            get(&self, account)
         }
         pub(crate) fn locked_set(&self, account: &str, value: &str) -> Result<(), String> {
             let _guard = self.lock.lock().unwrap();
-            Engine::new(self).set(account, value)
+            set(&self, account, value)
         }
     }
     #[test]

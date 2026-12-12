@@ -17,7 +17,7 @@ use tokio::task::JoinSet;
 use url::{Host, Url};
 use uuid::Uuid;
 
-use crate::credentials::{CredentialKind, CredentialStore, SystemCredentials};
+use crate::credentials::{CredentialKind, CredentialStore, SystemCredentials, SystemVault};
 use crate::models::ImageAsset;
 use crate::openai::{OpenAiAuthMode, OpenAiClient};
 
@@ -464,8 +464,18 @@ pub struct ImageService {
 }
 
 impl ImageService {
+    pub fn open_for_app(
+        database: &crate::database::Database,
+        service: &str,
+    ) -> Result<Self, String> {
+        let app_data = database.app_data()?;
+        let credentials = SystemCredentials::new(app_data.clone(), SystemVault::new(service));
+        Self::open_with_credentials(app_data, Some(database), Arc::new(credentials), |_| {})
+    }
+
+    #[cfg(test)]
     pub fn open(database: &crate::database::Database) -> Result<Self, String> {
-        Self::open_storage(database.app_data()?, Some(database))
+        Self::open_storage_with(database.app_data()?, Some(database), |_| {})
     }
 
     #[cfg(test)]
@@ -473,19 +483,23 @@ impl ImageService {
         let app_data = crate::storage::PreparedAppData::open(app_data)
             .map(Arc::new)
             .map_err(|error| format!("画像の保存フォルダーを開けませんでした: {error}"))?;
-        Self::open_storage(app_data, None)
+        Self::open_storage_with(app_data, None, |_| {})
     }
 
-    fn open_storage(
-        app_data: Arc<crate::storage::PreparedAppData>,
-        database: Option<&crate::database::Database>,
-    ) -> Result<Self, String> {
-        Self::open_storage_with(app_data, database, |_| {})
-    }
-
+    #[cfg(test)]
     fn open_storage_with(
         app_data: Arc<crate::storage::PreparedAppData>,
         database: Option<&crate::database::Database>,
+        checkpoint: impl FnMut(bool),
+    ) -> Result<Self, String> {
+        let credentials = SystemCredentials::for_test(app_data.clone());
+        Self::open_with_credentials(app_data, database, Arc::new(credentials), checkpoint)
+    }
+
+    fn open_with_credentials(
+        app_data: Arc<crate::storage::PreparedAppData>,
+        database: Option<&crate::database::Database>,
+        credentials: Arc<dyn CredentialStore>,
         mut checkpoint: impl FnMut(bool),
     ) -> Result<Self, String> {
         verify_app_data(&app_data)?;
@@ -540,7 +554,6 @@ impl ImageService {
             .lock_shared()
             .map_err(|_| "画像の保存先をロックできませんでした。".to_owned())?;
         verify_app_data(&app_data)?;
-        let credentials = Arc::new(SystemCredentials::new(app_data.clone()));
         Ok(Self {
             app_data,
             directory,
@@ -3723,18 +3736,25 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn checking_settings_never_reads_or_deletes_legacy_credentials() {
-        let (_directory, mut service, _) = service(Ok(Vec::new()), vec![]);
-        let store = Arc::new(crate::credentials::bundle::tests::Fake::default());
-        store.seed("brave-image-search", "legacy-dummy");
-        service.credentials = store.clone();
-
-        // The normal settings check is user initiated; constructing the product
-        // service must also leave the old item untouched.
+        let store =
+            crate::CredentialHarness::new_with_legacy_only(false, "provider-a", "legacy-dummy");
+        let directory = tempfile::tempdir().unwrap();
+        let start = || {
+            let data = crate::storage::PreparedAppData::open(directory.path().to_owned()).unwrap();
+            ImageService::open_with_credentials(
+                Arc::new(data),
+                None,
+                Arc::new(store.reopen()),
+                |_| {},
+            )
+            .unwrap()
+        };
+        let service = start();
         assert_eq!(store.legacy_accesses(), 0);
         let settings = service.settings().await.unwrap();
+        assert!(settings.errors.is_empty());
         assert!(!settings.brave_configured);
         assert_eq!(store.legacy_accesses(), 0);
         assert_eq!(store.item_count(), 1);
@@ -3747,11 +3767,14 @@ mod tests {
             .set_api_key(SearchProvider::Brave, String::new())
             .await
             .unwrap();
-        assert!(!service.settings().await.unwrap().brave_configured);
+        drop(service);
+        let settings = start().settings().await.unwrap();
+        assert!(settings.errors.is_empty());
+        assert!(!settings.brave_configured);
         assert_eq!(store.item_count(), 1);
         assert_eq!(store.legacy_accesses(), 0);
         assert_eq!(
-            store.legacy_value("brave-image-search").as_deref(),
+            store.legacy_only_value("provider-a").as_deref(),
             Some("legacy-dummy")
         );
     }
