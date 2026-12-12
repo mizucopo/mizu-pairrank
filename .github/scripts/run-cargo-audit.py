@@ -7,6 +7,7 @@ import re
 import subprocess  # nosec B404
 import sys
 import tomllib
+from contextlib import chdir
 from pathlib import Path
 
 
@@ -117,33 +118,25 @@ def base_findings(binary, denied, base_sha, lock_path, snapshot):
     return blocked
 
 
-def publish(lines):
-    print("\n".join(lines))
+def publish(lock_path, lines):
+    report = f"## Rust dependency audit — `{lock_path}`\n\n" + "\n".join(lines)
+    print(report)
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary).open("a", encoding="utf-8") as stream:
-            stream.write("## Rust dependency audit\n\n" + "\n".join(lines) + "\n\n")
+            stream.write(report + "\n\n")
 
 
-def main():
-    binary, lock_path = sys.argv[1:]
-    event = os.environ.get("GITHUB_EVENT_NAME")
-    is_pr = event == "pull_request"
-    try:
-        # The audit works only on the project lockfile already tracked by Git.
-        tracked = subprocess.run(  # nosec B603, B607
-            ["git", "ls-files", "--error-unmatch", "Cargo.lock"],
-            capture_output=True,
-            check=False,
-        )
-        if tracked.returncode or not Path("Cargo.lock").stat().st_size:
-            raise ValueError("a non-empty committed Cargo.lock is required")
-        denied = denied_warning_kinds()
-        blocked, warnings, snapshot = audit(binary, denied)
-    except (OSError, ValueError) as error:
-        print(f"Rust dependency audit failed: {error}", file=sys.stderr)
-        if is_pr:
-            publish(["未確認（PRの監査結果を取得できませんでした）"])
-        return 1
+def audit_lock(binary, lock_path, is_pr):
+    # The audit works only on the project lockfile already tracked by Git.
+    tracked = subprocess.run(  # nosec B603, B607
+        ["git", "ls-files", "--error-unmatch", "Cargo.lock"],
+        capture_output=True,
+        check=False,
+    )
+    if tracked.returncode or not Path("Cargo.lock").stat().st_size:
+        raise ValueError("a non-empty committed Cargo.lock is required")
+    denied = denied_warning_kinds()
+    blocked, warnings, snapshot = audit(binary, denied)
 
     lines = []
     base = None
@@ -167,12 +160,39 @@ def main():
         lines.append("ブロック対象は検出されませんでした。\n")
     for crate, version, advisory in sorted(warnings):
         lines.append(f"- 警告 / {crate} {version} / {advisory}")
-    publish(lines)
+    publish(lock_path, lines)
+    return blocked
+
+
+def main():
+    binary, *locks = sys.argv[1:]
+    if not locks:
+        raise ValueError("at least one lockfile is required")
+    event = os.environ.get("GITHUB_EVENT_NAME")
+    is_pr = event == "pull_request"
+    failed = False
+    blocked = []
+    for lock_path in locks:
+        try:
+            # Preserve each crate's local audit settings and compare the same path on base.
+            with chdir(Path(lock_path).parent):
+                findings = audit_lock(binary, lock_path, is_pr)
+        except (OSError, ValueError) as error:
+            failed = True
+            print(f"Rust dependency audit failed ({lock_path}): {error}", file=sys.stderr)
+            if is_pr:
+                publish(lock_path, ["未確認（PRの監査結果を取得できませんでした）"])
+            continue
+        # Keep single-lock notification IDs stable across template upgrades.
+        if len(locks) == 1:
+            blocked.extend(findings)
+        else:
+            blocked.extend((lock_path, *finding) for finding in findings)
     if blocked and event == "schedule":
         fingerprint = hashlib.sha256(json.dumps(sorted(blocked)).encode("utf-8")).hexdigest()
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as stream:
             stream.write(f"fingerprint={fingerprint}\n")
-    return int(bool(blocked))
+    return int(failed or bool(blocked))
 
 
 if __name__ == "__main__":
