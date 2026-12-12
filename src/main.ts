@@ -72,6 +72,9 @@ export function mountApp(
       (button) => buttonKey(button) === key,
     );
   }
+  function listActionsTrigger(): HTMLButtonElement | null {
+    return root.querySelector<HTMLButtonElement>('[data-action="list-actions"]');
+  }
   function rememberButton(button: HTMLButtonElement): ButtonFocus {
     const key = buttonKey(button);
     const isGlobal =
@@ -94,6 +97,8 @@ export function mountApp(
     ) {
       const matches = matchingButtons(target.key);
       button = matches[target.index] ?? matches.find((candidate) => candidate.closest(".tabs"));
+      // A re-render closes the list actions. Restore focus to the visible trigger.
+      if (button?.closest("#list-actions")) button = listActionsTrigger() ?? undefined;
     }
     if (button && !button.disabled) button.focus({ preventScroll: true });
     else {
@@ -315,10 +320,28 @@ export function mountApp(
         break;
     }
   });
+  function setListActionsOpen(open: boolean): void {
+    const actions = root.querySelector<HTMLElement>("#list-actions");
+    if (!actions || (!open && actions.hidden)) return;
+    const trigger = listActionsTrigger();
+    if (!trigger) return;
+    actions.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+    if (open) trigger.focus({ preventScroll: true });
+  }
+  root.addEventListener("focusin", (event) => {
+    if (event.target instanceof Element && !event.target.closest(".header-actions"))
+      setListActionsOpen(false);
+  });
   root.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
     const button = target.closest("button");
+    if (button?.dataset.action === "list-actions") {
+      if (!button.disabled) setListActionsOpen(button.getAttribute("aria-expanded") !== "true");
+      return;
+    }
+    setListActionsOpen(false);
     if (!(button instanceof HTMLButtonElement) || button.disabled) return;
     if (!(button.form && button.type === "submit")) {
       pendingButtonFocus = rememberButton(button);
@@ -510,6 +533,15 @@ export function mountApp(
     }
   });
   root.addEventListener("keydown", (event) => {
+    const trigger = listActionsTrigger();
+    if (trigger?.getAttribute("aria-expanded") === "true") {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setListActionsOpen(false);
+        trigger.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || controller.state.modal)
       return;
     const target = event.target;

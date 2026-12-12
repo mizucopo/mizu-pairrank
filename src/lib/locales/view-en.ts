@@ -56,7 +56,6 @@ export const viewEn: Record<string, string> = {
     "“Love” means a strong preference. “Like” means a slight preference.",
   "あなたの Tier 表": "Your tier list",
   あなたのランキング: "Your ranking",
-  "あなたの好みを、順番に。": "Your preferences, in order.",
   "ここで作成したタグは、この項目にも付きます。":
     "Tags created here will also be added to this item.",
   "このアプリへの共有を許可するため、もう一度接続してください。":
@@ -103,6 +102,7 @@ export const viewEn: Record<string, string> = {
   モデル一覧を更新: "Refresh model list",
   ランキング: "Ranking",
   リスト: "Lists",
+  リスト操作: "List actions",
   リストをインポート: "Import list",
   リストをエクスポート: "Export list",
   リストを削除: "Delete list",

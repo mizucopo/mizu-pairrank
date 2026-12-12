@@ -77,6 +77,8 @@ const state: AppState = {
   canUndoAnswer: false,
   view,
   selectedTagIds: [],
+  itemNameQuery: "",
+  itemsMissingImagesOnly: false,
   busy: false,
   initialized: true,
   fatal: false,
