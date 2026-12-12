@@ -158,11 +158,36 @@ fn information_gain(a: Rating, b: Rating) -> Result<f64, String> {
     }
 }
 
-/// Scan all eligible unordered pairs without a fixed item cap or candidate sampling.
-/// Exclusions use canonical (min_id, max_id) keys and never alter ratings or counts.
+/// Give less weight to refining two already precise estimates while other
+/// items still need observations. Keep the two variety adjustments small
+/// enough that a substantially more informative pair can still win.
+fn selection_score(
+    a: Rating,
+    b: Rating,
+    count: u64,
+    shares_last_item: bool,
+) -> Result<f64, String> {
+    const VARIETY_WEIGHT: f64 = 0.05;
+    let mut score = information_gain(a, b)?;
+    if a.sigma <= MAX_SIGMA && b.sigma <= MAX_SIGMA {
+        // Once both estimates are precise, focus on refining their order.
+        score *= 0.5;
+    } else {
+        score *= 1.0 + VARIETY_WEIGHT / (1.0 + count as f64);
+    }
+    if shares_last_item {
+        score *= 1.0 - VARIETY_WEIGHT;
+    }
+    Ok(score)
+}
+
+/// Scan all eligible unordered pairs. All keys are (min_id, max_id).
+/// Recent answers are newest first. Unlike skips, they can be revisited
+/// when no other pair is available.
 pub fn select_pair(
     items: &[(i64, Rating)],
     counts: &HashMap<(i64, i64), u64>,
+    recent_pairs: &[(i64, i64)],
     excluded_pairs: &HashSet<(i64, i64)>,
 ) -> Result<Option<(i64, i64)>, String> {
     let mut ids = HashSet::with_capacity(items.len());
@@ -171,6 +196,11 @@ pub fn select_pair(
             return Err("比較候補に重複 ID または不正な評価値があります。".into());
         }
     }
+    let mut ages = HashMap::with_capacity(recent_pairs.len());
+    for (age, &pair) in recent_pairs.iter().enumerate() {
+        ages.entry(pair).or_insert(age);
+    }
+    let mut oldest = None;
     let mut best: Option<(f64, u64, (i64, i64))> = None;
     for (index, &(id_a, a)) in items.iter().enumerate() {
         for &(id_b, b) in &items[index + 1..] {
@@ -178,18 +208,27 @@ pub fn select_pair(
             if excluded_pairs.contains(&pair) {
                 continue;
             }
+            if let Some(&age) = ages.get(&pair) {
+                oldest = oldest.max(Some((age, pair)));
+                continue;
+            }
             let count = counts.get(&pair).copied().unwrap_or(0);
-            let information = information_gain(a, b)?;
-            let replace = best.is_none_or(|(best_information, best_count, best_pair)| {
-                information > best_information
-                    || (information == best_information && (count, pair) < (best_count, best_pair))
+            let shares_last_item = recent_pairs
+                .first()
+                .is_some_and(|&(x, y)| id_a == x || id_a == y || id_b == x || id_b == y);
+            let score = selection_score(a, b, count, shares_last_item)?;
+            let replace = best.is_none_or(|(best_score, best_count, best_pair)| {
+                score > best_score
+                    || (score == best_score && (count, pair) < (best_count, best_pair))
             });
             if replace {
-                best = Some((information, count, pair));
+                best = Some((score, count, pair));
             }
         }
     }
-    Ok(best.map(|(_, _, pair)| pair))
+    Ok(best
+        .map(|(_, _, pair)| pair)
+        .or_else(|| oldest.map(|(_, pair)| pair)))
 }
 
 /// Inspect the most recent W transitions (W + 1 actual ranking frames).
@@ -596,7 +635,7 @@ mod tests {
             },
         ] {
             assert!(update_pair(invalid, Rating::default(), Preference::Equal).is_err());
-            assert!(select_pair(&[(1, invalid)], &HashMap::new(), &HashSet::new()).is_err());
+            assert!(select_pair(&[(1, invalid)], &HashMap::new(), &[], &HashSet::new()).is_err());
         }
     }
 
@@ -636,23 +675,27 @@ mod tests {
             (2, Rating::default()),
         ];
         assert_eq!(
-            select_pair(&items, &HashMap::new(), &HashSet::new()).unwrap(),
+            select_pair(&items, &HashMap::new(), &[], &HashSet::new()).unwrap(),
             Some((1, 2))
         );
         let counts = HashMap::from([((1, 2), 1), ((1, 3), 1)]);
         assert_eq!(
-            select_pair(&items, &counts, &HashSet::new()).unwrap(),
+            select_pair(&items, &counts, &[], &HashSet::new()).unwrap(),
             Some((2, 3))
         );
-        assert_eq!(select_pair(&[], &counts, &HashSet::new()).unwrap(), None);
         assert_eq!(
-            select_pair(&items[..1], &counts, &HashSet::new()).unwrap(),
+            select_pair(&[], &counts, &[], &HashSet::new()).unwrap(),
+            None
+        );
+        assert_eq!(
+            select_pair(&items[..1], &counts, &[], &HashSet::new()).unwrap(),
             None
         );
         assert!(
             select_pair(
                 &[(1, Rating::default()), (1, Rating::default())],
                 &counts,
+                &[],
                 &HashSet::new(),
             )
             .is_err()
@@ -668,16 +711,16 @@ mod tests {
         ];
         let excluded = HashSet::from([(1, 2)]);
         assert_eq!(
-            select_pair(&items, &HashMap::new(), &excluded).unwrap(),
+            select_pair(&items, &HashMap::new(), &[], &excluded).unwrap(),
             Some((1, 3))
         );
         let counts = HashMap::from([((1, 3), 1)]);
         assert_eq!(
-            select_pair(&items, &counts, &excluded).unwrap(),
+            select_pair(&items, &counts, &[], &excluded).unwrap(),
             Some((2, 3))
         );
         assert_eq!(
-            select_pair(&items, &counts, &HashSet::new()).unwrap(),
+            select_pair(&items, &counts, &[], &HashSet::new()).unwrap(),
             Some((1, 2))
         );
     }
@@ -691,16 +734,102 @@ mod tests {
         ];
         let excluded = HashSet::from([(1, 2), (1, 3), (2, 3)]);
         assert_eq!(
-            select_pair(&items, &HashMap::new(), &excluded).unwrap(),
+            select_pair(&items, &HashMap::new(), &[], &excluded).unwrap(),
             None
         );
         assert_eq!(
-            select_pair(&items[..2], &HashMap::new(), &excluded).unwrap(),
+            select_pair(&items[..2], &HashMap::new(), &[], &excluded).unwrap(),
             None
         );
         assert_eq!(
-            select_pair(&items, &HashMap::new(), &HashSet::new()).unwrap(),
+            select_pair(&items, &HashMap::new(), &[], &HashSet::new()).unwrap(),
             Some((1, 2))
+        );
+    }
+
+    #[test]
+    fn recent_pairs_rotate_by_last_answer_without_releasing_skips() {
+        let items = settled_items(4);
+        let counts = HashMap::from([((0, 1), 2), ((0, 2), 1)]);
+        let recent = [(0, 1), (0, 2), (0, 1)];
+        let mut skipped = HashSet::from([(0, 3), (1, 2), (1, 3), (2, 3)]);
+        assert_eq!(
+            select_pair(&items, &counts, &recent, &skipped).unwrap(),
+            Some((0, 2))
+        );
+        skipped.insert((0, 2));
+        assert_eq!(
+            select_pair(&items, &counts, &recent, &skipped).unwrap(),
+            Some((0, 1))
+        );
+        skipped.insert((0, 1));
+        assert_eq!(
+            select_pair(&items, &counts, &recent, &skipped).unwrap(),
+            None
+        );
+        assert_eq!(
+            select_pair(&items[..2], &counts, &recent[..1], &HashSet::new()).unwrap(),
+            Some((0, 1))
+        );
+    }
+
+    #[test]
+    fn similar_gains_favor_other_items_and_less_familiar_pairs() {
+        let rating = Rating {
+            mu: 25.0,
+            sigma: 3.0,
+        };
+        let items = [(1, rating), (2, rating), (3, rating), (4, rating)];
+        assert_eq!(
+            select_pair(&items, &HashMap::new(), &[(1, 2)], &HashSet::new()).unwrap(),
+            Some((3, 4))
+        );
+
+        let counts = HashMap::from([((1, 2), 5)]);
+        let mut items = [(1, rating), (2, rating), (3, Rating { mu: 27.0, ..rating })];
+        assert!(
+            information_gain(rating, rating).unwrap()
+                > information_gain(rating, items[2].1).unwrap()
+        );
+        assert_eq!(
+            select_pair(&items, &counts, &[], &HashSet::new()).unwrap(),
+            Some((1, 3))
+        );
+        // A large information advantage still takes precedence over variety.
+        items[2].1.mu = 45.0;
+        assert_eq!(
+            select_pair(&items, &counts, &[], &HashSet::new()).unwrap(),
+            Some((1, 2))
+        );
+        // With all estimates precise, a close pair can be refined again.
+        items[2].1.mu = 27.0;
+        for (_, item) in &mut items {
+            item.sigma = MAX_SIGMA;
+        }
+        assert_eq!(
+            select_pair(&items, &counts, &[], &HashSet::new()).unwrap(),
+            Some((1, 2))
+        );
+    }
+
+    #[test]
+    fn selection_helps_an_uncertain_outlier_reach_the_sigma_target() {
+        let settled = Rating {
+            mu: 25.0,
+            sigma: MAX_SIGMA,
+        };
+        let outlier = Rating {
+            mu: 37.0,
+            sigma: 3.0,
+        };
+        assert!(
+            information_gain(settled, settled).unwrap()
+                > information_gain(settled, outlier).unwrap()
+        );
+        let items = [(1, settled), (2, settled), (3, outlier)];
+        assert_eq!(
+            select_pair(&items, &HashMap::new(), &[], &HashSet::new()).unwrap(),
+            Some((1, 3))
         );
     }
 
@@ -712,7 +841,7 @@ mod tests {
         };
         let items = [(1, settled), (2, settled), (3, Rating::default())];
         assert_eq!(
-            select_pair(&items, &HashMap::new(), &HashSet::new()).unwrap(),
+            select_pair(&items, &HashMap::new(), &[], &HashSet::new()).unwrap(),
             Some((1, 3))
         );
         assert!(
@@ -775,7 +904,7 @@ mod tests {
             })
             .collect();
         let started = std::time::Instant::now();
-        let pair = select_pair(&items, &HashMap::new(), &HashSet::new()).unwrap();
+        let pair = select_pair(&items, &HashMap::new(), &[], &HashSet::new()).unwrap();
         eprintln!(
             "500 items / 124750 pairs: {:?}, selected {pair:?}",
             started.elapsed()
