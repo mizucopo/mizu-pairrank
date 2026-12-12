@@ -330,7 +330,9 @@ export function mountApp(
     if (open) trigger.focus({ preventScroll: true });
   }
   root.addEventListener("focusin", (event) => {
-    if (event.target instanceof Element && !event.target.closest(".header-actions"))
+    // WebKit can focus the root on pointer down, before the menu button receives its click.
+    const target = event.target;
+    if (target !== root && target instanceof Element && !target.closest(".header-actions"))
       setListActionsOpen(false);
   });
   root.addEventListener("click", (event) => {

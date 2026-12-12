@@ -202,6 +202,18 @@ describe("desktop app interaction", () => {
     expect(document.activeElement).toBe(tab);
   });
 
+  it("keeps list actions clickable when WebKit focuses the app during a mouse press", async () => {
+    const { root, controller } = setup();
+    await controller.initialize();
+    const trigger = button(root, listActions);
+    trigger.click();
+    expect(document.activeElement).toBe(trigger);
+    root.focus();
+    expect(root.querySelector<HTMLElement>("#list-actions")?.hidden).toBe(false);
+    await click(root, controller, '[data-action="rename-list"]');
+    expect(controller.state.modal?.kind).toBe("rename-list");
+  });
+
   it("suspends comparison shortcuts until Escape dismisses list actions and restores focus", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
