@@ -18,6 +18,7 @@ from packaging.utils import canonicalize_name
 
 POLICY = ".github/repo-template-policy.json"
 WORKFLOW = ".github/workflows/repo-template-policy.yml"
+PR_WORKFLOW = ".github/workflows/repo-template-policy-target.yml"
 CHECKER = ".github/scripts/check-template-policy.py"
 DEPENDABOT = ".github/dependabot.yml"
 WORKFLOW_PATH = re.compile(r"\.github/workflows/[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml\Z")
@@ -306,7 +307,7 @@ def differences(base, head, old, new, updated_base, rules):
             failures.append(repr(name))
             continue
         expected, expected_before = new.read(name), old.read(name)
-        if name in {WORKFLOW, CHECKER} and after is None:
+        if name in {WORKFLOW, PR_WORKFLOW, CHECKER} and after is None:
             failures.append(name)
         elif expected_before is not None and expected is None and updated_base.read(name) is not None:
             failures.append(name)
