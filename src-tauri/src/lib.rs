@@ -497,8 +497,12 @@ fn propose_pair(
         .iter()
         .map(|item| (item.id, item.rating))
         .collect::<Vec<_>>();
-    let Some((mut a_id, mut b_id)) =
-        rating::select_pair(&ratings, &comparison.pair_counts, &excluded_pairs)?
+    let Some((mut a_id, mut b_id)) = rating::select_pair(
+        &ratings,
+        &comparison.pair_counts,
+        &comparison.recent_pairs,
+        &excluded_pairs,
+    )?
     else {
         return Ok(None);
     };
@@ -831,6 +835,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(serde_json::to_value(after).unwrap(), before);
+    }
+
+    #[test]
+    fn proposals_space_repeats_across_answers_and_reopening() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("test.sqlite3");
+        let mut database = Database::open(&path).unwrap();
+        let list = database.create_list("Repeated comparisons".into()).unwrap();
+        let list = database
+            .add_items(list.id, (1..=8).map(|i| i.to_string()).collect())
+            .unwrap();
+        let mut history = Vec::new();
+        for turn in 0..40 {
+            if turn == 16 {
+                drop(database);
+                database = Database::open(&path).unwrap();
+            }
+            let proposal = propose_pair(database.comparison_state(list.id).unwrap(), &[], None)
+                .unwrap()
+                .unwrap();
+            let (a, b) = (proposal.a.id, proposal.b.id);
+            let pair = (a.min(b), a.max(b));
+            assert!(
+                !history
+                    .iter()
+                    .rev()
+                    .take(7)
+                    .any(|previous| *previous == pair),
+                "{pair:?} repeated too soon after {history:?}"
+            );
+            history.push(pair);
+            // A consistent order with strong preferences for more distant items.
+            let answer = match a - b {
+                3.. => Preference::AStrong,
+                1..=2 => Preference::AWeak,
+                -2..=-1 => Preference::BWeak,
+                _ => Preference::BStrong,
+            };
+            database
+                .answer(list.id, a, b, answer, proposal.revision)
+                .unwrap();
+        }
     }
 
     #[test]
