@@ -39,13 +39,26 @@ function picture(item: Item, assetUrl: (path: string) => string, large = false):
 }
 function sidebar(s: AppState): string {
   const navigationDisabled = s.readPending === "settings" ? "" : disabled(s);
-  return `<aside class="sidebar"><div class="brand"><span class="brand-mark" aria-hidden="true">p<span>r</span></span><div>Mizu Pairrank<small>${t("あなたの好みを、順番に。")}</small></div></div><div class="sidebar-heading"><h2>${t("マイリスト")}</h2><span>${s.lists.length}</span></div><nav class="lists" aria-label="${t("リスト")}">${s.lists.map((list) => `<button class="list-link${list.id === s.active?.id ? " selected" : ""}" data-action="select-list" data-id="${list.id}"${navigationDisabled} ${list.id === s.active?.id ? 'aria-current="true"' : ""}><span class="list-name">${e(list.name)}</span><small>${t("{count} 項目", { count: list.itemCount })}<span>${list.converged ? t("ほぼ確定 ✓") : t("{count} 回比較", { count: list.comparisonCount })}</span></small></button>`).join("")}</nav><div class="sidebar-actions"><button class="new-list secondary" data-action="create-list"${navigationDisabled}>${t("＋ リストを作成")}</button><button class="new-list secondary" data-action="import-list"${navigationDisabled}>${t("リストをインポート")}</button></div><div class="sidebar-footer"><span class="local-dot"></span>${t("この端末に自動保存")}<button class="text-button" data-view="settings"${navigationDisabled}>${t("設定")}</button></div></aside>`;
+  return `<aside class="sidebar"><div class="sidebar-heading"><h2>${t("マイリスト")}</h2><span>${s.lists.length}</span></div><nav class="lists" aria-label="${t("リスト")}">${s.lists.map((list) => `<button class="list-link${list.id === s.active?.id ? " selected" : ""}" data-action="select-list" data-id="${list.id}"${navigationDisabled} ${list.id === s.active?.id ? 'aria-current="true"' : ""}><span class="list-name">${e(list.name)}</span><small>${t("{count} 項目", { count: list.itemCount })}<span>${list.converged ? t("ほぼ確定 ✓") : t("{count} 回比較", { count: list.comparisonCount })}</span></small></button>`).join("")}</nav><div class="sidebar-actions"><button class="new-list secondary" data-action="create-list"${navigationDisabled}>${t("＋ リストを作成")}</button><button class="new-list secondary" data-action="import-list"${navigationDisabled}>${t("リストをインポート")}</button></div><div class="sidebar-footer"><span class="local-dot"></span>${t("この端末に自動保存")}<button class="text-button" data-view="settings"${navigationDisabled}>${t("設定")}</button></div></aside>`;
 }
 function progress(s: AppState): string {
   const list = s.active;
   if (!list) return "";
   const c = list.convergence;
   return `<details class="progress-details"><summary>${c.converged ? t("✓ 順位ほぼ確定") : t("◌ 順位を整理中")}<span>${t("{count} 回比較済み", { count: list.comparisonCount })}</span></summary><div class="progress-body"><p>${t("全項目の不確実性 σ が2.5以下になり、直近{count}回答で各項目の順位の動きが1位以内になると「順位ほぼ確定」です。", { count: c.requiredAnswers })}</p><div class="progress-numbers"><span>${t("最大 σ")} <strong>${number(c.maxSigma)}</strong> / 2.50</span><span>${t("順位の動き")} <strong>${c.maxRankSpan ?? "—"}</strong> ${t("/ 1位")}</span><span>${t("判定履歴")} <strong>${c.observedAnswers}</strong>${t(" / {count} 回", { count: c.requiredAnswers })}</span></div><progress aria-label="${t("終了判定に必要な履歴")}" max="${c.requiredAnswers}" value="${c.observedAnswers}"></progress></div></details>`;
+}
+function listActions(s: AppState): string {
+  return `<div class="header-actions">
+    <button class="secondary" data-action="list-actions" aria-label="${t("リスト操作")}" aria-expanded="false" aria-controls="list-actions"${disabled(s)}>…</button>
+    <div id="list-actions" hidden>
+      <button class="text-button" data-action="export-list"${disabled(s)}>${t("エクスポート")}</button>
+      <button class="text-button" data-action="duplicate-list"${disabled(s)}>${t("複製")}</button>
+      <button class="text-button" data-action="rename-list"${disabled(s)}>${t("名前を変更")}</button>
+      <hr />
+      <button class="text-button danger-text" data-action="reset-comparisons"${disabled(s)}>${t("比較をリセット")}</button>
+      <button class="text-button danger-text" data-action="delete-list"${disabled(s)}>${t("削除")}</button>
+    </div>
+  </div>`;
 }
 function listHeader(s: AppState): string {
   const list = s.active;
@@ -56,7 +69,7 @@ function listHeader(s: AppState): string {
     { view: "ranking", label: t("ランキング") },
     { view: "tier", label: t("Tier 表") },
   ];
-  return `<header class="page-header"><div><p class="eyebrow">MY RANKING</p><h1>${e(list.name)}</h1><p class="muted">${t("{items} 項目 · {comparisons} 回の比較", { items: list.items.length, comparisons: list.comparisonCount })}</p></div><div class="header-actions"><button class="text-button" data-action="export-list"${disabled(s)}>${t("エクスポート")}</button><button class="text-button" data-action="duplicate-list"${disabled(s)}>${t("複製")}</button><button class="text-button" data-action="rename-list"${disabled(s)}>${t("名前を変更")}</button><button class="text-button danger-text" data-action="reset-comparisons"${disabled(s)}>${t("比較をリセット")}</button><button class="text-button danger-text" data-action="delete-list"${disabled(s)}>${t("削除")}</button></div></header><nav class="tabs" aria-label="${t("表示切り替え")}">${tabs.map(({ view, label }) => `<button data-view="${view}" class="${s.view === view ? "active" : ""}" ${s.view === view ? 'aria-current="page"' : ""}${disabled(s)} ${view === "compare" && list.items.length < 2 ? "disabled" : ""}>${label}</button>`).join("")}</nav>`;
+  return `<header class="page-header"><div><p class="eyebrow">MY RANKING</p><h1>${e(list.name)}</h1><p class="muted">${t("{items} 項目 · {comparisons} 回の比較", { items: list.items.length, comparisons: list.comparisonCount })}</p></div>${listActions(s)}</header><nav class="tabs" aria-label="${t("表示切り替え")}">${tabs.map(({ view, label }) => `<button data-view="${view}" class="${s.view === view ? "active" : ""}" ${s.view === view ? 'aria-current="page"' : ""}${disabled(s)} ${view === "compare" && list.items.length < 2 ? "disabled" : ""}>${label}</button>`).join("")}</nav>`;
 }
 function itemsView(s: AppState, assetUrl: (path: string) => string): string {
   const list = s.active;
@@ -110,7 +123,7 @@ function comparisonView(s: AppState, assetUrl: (path: string) => string): string
     )
     .join(
       "",
-    )}<span class="versus" aria-hidden="true">or</span></div><div class="answers" role="group" aria-label="${t("比較への回答")}">${answers.map((answer) => `<button class="answer ${answer.value}" data-answer="${answer.value}"${disabled(s)}>${t(answer.label)}<kbd>${answer.key}</kbd></button>`).join("")}</div><p class="comparison-note">${s.busy ? t("次の比較を選んでいます…") : t("直感で選んで大丈夫。キーボードの1〜5でも回答できます。")}</p>${undoAnswerButton(s)}<div class="comparison-skip"><button class="secondary" data-action="skip-comparison"${disabled(s)}>${t("情報が足りないのでスキップ")}</button><p class="muted small">${t("評価せずに保留します。他の比較に{count}回答すると再び候補になります。", { count: Math.max(1, (s.active?.items.length ?? 2) - 1) })}</p></div></section>${progress(s)}`;
+    )}<span class="versus" aria-hidden="true">or</span></div><div class="answers" role="group" aria-label="${t("比較への回答")}">${answers.map((answer) => `<button class="answer ${answer.value}" data-answer="${answer.value}"${disabled(s)}>${t(answer.label)}<kbd>${answer.key}</kbd></button>`).join("")}</div><p class="comparison-note">${s.busy ? t("次の比較を選んでいます…") : t("直感で選んで大丈夫。キーボードの1〜5でも回答できます。")}</p><div class="comparison-tools">${undoAnswerButton(s)}<button class="secondary" data-action="skip-comparison"${disabled(s)}>${t("情報が足りないのでスキップ")}</button><p class="muted small">${t("評価せずに保留します。他の比較に{count}回答すると再び候補になります。", { count: Math.max(1, (s.active?.items.length ?? 2) - 1) })}</p></div></section>${progress(s)}`;
 }
 function tagFilter(s: AppState): string {
   const tags = s.active?.tags ?? [];

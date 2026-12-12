@@ -138,6 +138,8 @@ function button(root: HTMLElement, selector: string): HTMLButtonElement {
   return element;
 }
 
+const listActions = '[data-action="list-actions"]';
+
 function withLocalImage(state: ListState): ListState {
   return {
     ...state,
@@ -167,6 +169,70 @@ afterEach(() => {
 });
 
 describe("desktop app interaction", () => {
+  it("exposes list actions together and dismisses them on toggle, outside click or focus change", async () => {
+    const { root, controller } = setup();
+    await controller.initialize();
+    const trigger = button(root, listActions);
+    const menu = root.querySelector<HTMLElement>("#list-actions");
+    expect(trigger.getAttribute("aria-controls")).toBe("list-actions");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(menu?.hidden).toBe(true);
+    trigger.click();
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(menu?.hidden).toBe(false);
+    for (const action of [
+      "export-list",
+      "duplicate-list",
+      "rename-list",
+      "reset-comparisons",
+      "delete-list",
+    ]) {
+      expect(menu?.contains(button(root, `[data-action="${action}"]`))).toBe(true);
+    }
+    trigger.click();
+    expect(menu?.hidden).toBe(true);
+    trigger.click();
+    root.click();
+    expect(menu?.hidden).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    trigger.click();
+    const tab = button(root, '.tabs [data-view="ranking"]');
+    tab.focus();
+    expect(menu?.hidden).toBe(true);
+    expect(document.activeElement).toBe(tab);
+  });
+
+  it("keeps list actions clickable when WebKit focuses the app during a mouse press", async () => {
+    const { root, controller } = setup();
+    await controller.initialize();
+    const trigger = button(root, listActions);
+    trigger.click();
+    expect(document.activeElement).toBe(trigger);
+    root.focus();
+    expect(root.querySelector<HTMLElement>("#list-actions")?.hidden).toBe(false);
+    await click(root, controller, '[data-action="rename-list"]');
+    expect(controller.state.modal?.kind).toBe("rename-list");
+  });
+
+  it("suspends comparison shortcuts until Escape dismisses list actions and restores focus", async () => {
+    const { root, controller, api } = setup();
+    await controller.initialize();
+    await click(root, controller, '[data-view="compare"]');
+    const trigger = button(root, listActions);
+    trigger.click();
+    const item = button(root, '[data-action="rename-list"]');
+    item.focus();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true }));
+    expect(api.answer).not.toHaveBeenCalled();
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(root.querySelector<HTMLElement>("#list-actions")?.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true }));
+    await settle(controller);
+    expect(api.answer).toHaveBeenCalledOnce();
+  });
+
   it("skips without answering, pauses when all pairs are held, then resumes without restart", async () => {
     const { root, controller, api, state } = setup();
     await controller.initialize();
@@ -238,6 +304,7 @@ describe("desktop app interaction", () => {
     async (dismissal) => {
       const { root, controller, api, state } = setup();
       await controller.initialize();
+      await click(root, controller, listActions);
       button(root, '[data-action="reset-comparisons"]').focus();
       await click(root, controller, '[data-action="reset-comparisons"]');
       const warning = root.querySelector("dialog")?.textContent;
@@ -252,7 +319,8 @@ describe("desktop app interaction", () => {
       else await click(root, controller, 'dialog .form-actions [data-action="close-modal"]');
       expect(api.resetComparisons).not.toHaveBeenCalled();
       expect(root.querySelector("dialog")).toBeNull();
-      expect(document.activeElement).toBe(button(root, '[data-action="reset-comparisons"]'));
+      expect(document.activeElement).toBe(button(root, listActions));
+      expect(root.querySelector<HTMLElement>("#list-actions")?.hidden).toBe(true);
     },
   );
 
@@ -277,6 +345,7 @@ describe("desktop app interaction", () => {
     api.resetComparisons.mockResolvedValue(initial);
     await controller.initialize();
     expect(root.querySelector(".converged-banner")).not.toBeNull();
+    await click(root, controller, listActions);
     await click(root, controller, '[data-action="reset-comparisons"]');
     await click(root, controller, '[data-action="confirm-reset-comparisons"]');
     expect(api.resetComparisons).toHaveBeenCalledExactlyOnceWith(state.id);
@@ -321,6 +390,7 @@ describe("desktop app interaction", () => {
         await click(root, controller, '[data-form="save-name"] button[type="submit"]');
         expect(api.createList).toHaveBeenCalledOnce();
       } else if (operation === "duplicate") {
+        await click(root, controller, listActions);
         await click(root, controller, '[data-action="duplicate-list"]');
         expect(api.duplicateList).toHaveBeenCalledOnce();
       } else if (operation === "import") {
@@ -717,6 +787,7 @@ describe("desktop app interaction", () => {
   it("exports without images by default, explains redistribution, and resets opt-in when reopened", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
+    await click(root, controller, listActions);
     const opener = button(root, '[data-action="export-list"]');
     opener.focus();
     await click(root, controller, '[data-action="export-list"]');
@@ -727,9 +798,10 @@ describe("desktop app interaction", () => {
     await click(root, controller, '[data-action="confirm-export"]');
     expect(api.exportList).toHaveBeenCalledExactlyOnceWith(1, false);
     expect(root.querySelector("dialog")).toBeNull();
-    expect(document.activeElement).toBe(button(root, '[data-action="export-list"]'));
+    expect(document.activeElement).toBe(button(root, listActions));
     expect(root.querySelector(".notice")?.textContent).toBe("リストをエクスポートしました。");
 
+    await click(root, controller, listActions);
     await click(root, controller, '[data-action="export-list"]');
     const checkbox = root.querySelector<HTMLInputElement>("#export-include-images");
     if (!checkbox) throw new Error("Missing image option");
@@ -739,6 +811,7 @@ describe("desktop app interaction", () => {
     expect(document.activeElement).toBe(root.querySelector("#export-include-images"));
     await click(root, controller, '[data-action="confirm-export"]');
     expect(api.exportList).toHaveBeenLastCalledWith(1, true);
+    await click(root, controller, listActions);
     await click(root, controller, '[data-action="export-list"]');
     expect(root.querySelector<HTMLInputElement>("#export-include-images")?.checked).toBe(false);
   });
@@ -749,12 +822,15 @@ describe("desktop app interaction", () => {
       const { root, controller, api } = setup();
       await controller.initialize();
       for (const action of ["export-list", "import-list"] as const) {
+        if (action === "export-list") await click(root, controller, listActions);
         button(root, `[data-action="${action}"]`).focus();
         await click(root, controller, `[data-action="${action}"]`);
         if (dismissal === "close button") button(root, '[data-action="close-modal"]').click();
         else root.querySelector("dialog")?.dispatchEvent(new Event("cancel", { cancelable: true }));
         expect(root.querySelector("dialog")).toBeNull();
-        expect(document.activeElement).toBe(button(root, `[data-action="${action}"]`));
+        expect(document.activeElement).toBe(
+          button(root, action === "export-list" ? listActions : '[data-action="import-list"]'),
+        );
       }
       expect(api.exportList).not.toHaveBeenCalled();
       expect(api.importList).not.toHaveBeenCalled();
@@ -767,6 +843,7 @@ describe("desktop app interaction", () => {
     api.exportList
       .mockResolvedValueOnce(false)
       .mockRejectedValueOnce(new Error("<保存できません>"));
+    await click(root, controller, listActions);
     await click(root, controller, '[data-action="export-list"]');
     await click(root, controller, '[data-action="confirm-export"]');
     expect(root.querySelector("dialog")).not.toBeNull();
@@ -802,10 +879,17 @@ describe("desktop app interaction", () => {
               finish = () => resolve(null);
             }),
         );
+      if (operation === "export") await click(root, controller, listActions);
       await click(root, controller, `[data-action="${operation}-list"]`);
       button(root, `[data-action="confirm-${operation}"]`).click();
       expect(controller.state.busy).toBe(true);
-      for (const action of [`confirm-${operation}`, "close-modal", "import-list", "export-list"])
+      for (const action of [
+        `confirm-${operation}`,
+        "close-modal",
+        "import-list",
+        "export-list",
+        "list-actions",
+      ])
         expect(button(root, `[data-action="${action}"]`).disabled).toBe(true);
       if (operation === "export")
         expect(root.querySelector<HTMLInputElement>("#export-include-images")?.disabled).toBe(true);
@@ -1800,6 +1884,7 @@ describe("desktop app interaction", () => {
       defaultProvider: "brave",
     });
     await controller.initialize();
+    if (method === "deleteList") await click(root, controller, listActions);
     await click(root, controller, opener);
     if (method === "searchImages")
       await click(root, controller, '[data-action="check-search-settings"]');
@@ -1855,9 +1940,10 @@ describe("desktop app interaction", () => {
     ["item", '[data-action="rename-item"][data-id="10"]', "renameItem", "りんご"],
   ] as const)(
     "closes an unchanged %s rename and restores its opener focus",
-    async (_kind, opener, method, name) => {
+    async (kind, opener, method, name) => {
       const { root, controller, api } = setup();
       await controller.initialize();
+      if (kind === "list") await click(root, controller, listActions);
       await click(root, controller, opener);
       const input = root.querySelector("#name-input");
       if (!(input instanceof HTMLInputElement)) throw new Error("Missing name input");
@@ -1865,7 +1951,7 @@ describe("desktop app interaction", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await click(root, controller, '[data-form="save-name"] button[type="submit"]');
       expect(root.querySelector("dialog")).toBeNull();
-      expect(document.activeElement).toBe(button(root, opener));
+      expect(document.activeElement).toBe(button(root, kind === "list" ? listActions : opener));
       expect(api[method]).not.toHaveBeenCalled();
     },
   );
@@ -1906,6 +1992,8 @@ describe("desktop app interaction", () => {
         api.removeImage.mockResolvedValueOnce({ ...state, revision: state.revision + 1 });
       }
       await controller.initialize();
+      const fromMenu = button(root, opener).closest("#list-actions");
+      if (fromMenu) await click(root, controller, listActions);
       await click(root, controller, opener);
       if (completion === "save") {
         controller.state.drafts.name = "保存する名前";
@@ -1920,7 +2008,7 @@ describe("desktop app interaction", () => {
         await click(root, controller, '[data-action="close-modal"]');
       }
       expect(root.querySelector("dialog")).toBeNull();
-      expect(document.activeElement).toBe(button(root, opener));
+      expect(document.activeElement).toBe(button(root, fromMenu ? listActions : opener));
     },
   );
 
@@ -1936,6 +2024,7 @@ describe("desktop app interaction", () => {
           items: state.items.filter((item) => item.id !== 10),
         });
       } else {
+        await click(root, controller, listActions);
         await click(root, controller, '[data-action="delete-list"]');
         const remaining = { ...state, id: 2, name: "残りのリスト", items: [] };
         api.listSummaries.mockResolvedValueOnce([
@@ -2009,6 +2098,7 @@ describe("desktop app interaction", () => {
       { id: 2, name: copy.name, itemCount: 2, comparisonCount: 0, converged: false },
     ]);
 
+    await click(root, controller, listActions);
     await click(root, controller, '[data-action="duplicate-list"]');
 
     expect(api.duplicateList).toHaveBeenCalledExactlyOnceWith(state.id);
@@ -2030,8 +2120,10 @@ describe("desktop app interaction", () => {
     controller.state.drafts.items = "追加途中";
     api.duplicateList.mockRejectedValueOnce(new Error("複製できませんでした"));
 
+    await click(root, controller, listActions);
     await click(root, controller, '[data-action="duplicate-list"]');
 
+    expect(document.activeElement).toBe(button(root, listActions));
     expect(controller.state.active).toEqual(state);
     expect(controller.state.drafts.items).toBe("追加途中");
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("複製できませんでした");
@@ -2046,6 +2138,7 @@ describe("desktop app interaction", () => {
     api.duplicateList.mockRejectedValueOnce(new Error("リストが見つかりません。"));
     api.listSummaries.mockResolvedValueOnce([]);
 
+    await click(root, controller, listActions);
     await click(root, controller, '[data-action="duplicate-list"]');
 
     expect(controller.state.active).toBeNull();
