@@ -1662,45 +1662,46 @@ mod tests {
         assert_eq!(registry.active_profile, Some(saved_session().id));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn logout_uses_new_store_without_reading_old_session() {
         let _test = TEST_GATE.lock().await;
         let server = FixtureServer::start().await;
-        let credentials = Arc::new(crate::credentials::bundle::tests::Fake::default());
         let session = saved_session();
-        let registry = Registry {
+        let old_record = registry_record(&Registry {
             active_profile: Some(session.id.clone()),
-            profiles: vec![session],
+            profiles: vec![session.clone()],
             ..Registry::default()
-        };
-        let old_record = registry_record(&registry).unwrap();
-        credentials.seed("chatgpt-image-search-session", &old_record);
-        let client = server.client(credentials.clone());
-        assert!(client.load_session().unwrap().is_none());
-        credentials
-            .set(
-                CredentialKind::ApiKey(crate::images::SearchProvider::Brave),
-                "dummy-brave-key",
-            )
-            .unwrap();
-        client.save_session(&saved_session()).unwrap();
-        assert!(client.load_session().unwrap().unwrap().connected());
-        client.disconnect().await.unwrap();
-        let logged_out = client.load_session().unwrap().unwrap();
-        assert!(logged_out.access_token.is_none());
-        assert!(logged_out.refresh_token.is_none());
-        assert_eq!(
-            credentials
-                .get(CredentialKind::ApiKey(crate::images::SearchProvider::Brave))
-                .unwrap()
-                .as_deref(),
-            Some("dummy-brave-key")
-        );
-        credentials.seed("chatgpt-image-search-session", &old_record);
-        let after_retry = client.load_session().unwrap().unwrap();
-        assert!(after_retry.access_token.is_none());
-        assert!(after_retry.refresh_token.is_none());
+        })
+        .unwrap();
+        for windows in [false, true] {
+            let store =
+                crate::CredentialHarness::new_with_legacy_only(windows, "session", &old_record);
+            let client = server.client(Arc::new(store.reopen()));
+            assert!(client.load_session().unwrap().is_none());
+            store.set("provider-a", Some("dummy-brave-key")).unwrap();
+            let host = client.host_id().unwrap();
+            client.save_session(&session).unwrap();
+            assert!(client.load_session().unwrap().unwrap().connected());
+            client.disconnect().await.unwrap();
+            drop(client);
+
+            let restarted = server.client(Arc::new(store.reopen()));
+            let logged_out = restarted.load_session().unwrap().unwrap();
+            assert_eq!(logged_out.client_id, session.client_id);
+            assert!(logged_out.access_token.is_none());
+            assert!(logged_out.refresh_token.is_none());
+            assert!(logged_out.id_token.is_none());
+            assert_eq!(restarted.host_id().unwrap(), host);
+            assert_eq!(
+                store.get("provider-a").unwrap().as_deref(),
+                Some("dummy-brave-key")
+            );
+            assert_eq!(store.legacy_accesses(), 0);
+            assert_eq!(
+                store.legacy_only_value("session").as_ref(),
+                Some(&old_record)
+            );
+        }
     }
 
     #[tokio::test]

@@ -148,43 +148,6 @@ pub(super) fn set(store: &impl ChunkStore, record: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(windows)]
-pub(super) struct WindowsChunks;
-
-#[cfg(windows)]
-impl WindowsChunks {
-    fn entry(account: &str) -> Result<keyring::Entry, String> {
-        keyring::Entry::new("dev.mizu.pairrank", account)
-            .map_err(|_| "OSの資格情報ストアを開けませんでした。".to_owned())
-    }
-}
-
-#[cfg(windows)]
-impl ChunkStore for WindowsChunks {
-    fn get(&self, account: &str) -> Result<Option<Vec<u8>>, String> {
-        match Self::entry(account)?.get_secret() {
-            Ok(secret) => Ok(Some(secret)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => {
-                Err("OSの資格情報ストアからChatGPT資格情報を取得できませんでした。".to_owned())
-            }
-        }
-    }
-    fn set(&self, account: &str, secret: &[u8]) -> Result<(), String> {
-        Self::entry(account)?
-            .set_secret(secret)
-            .map_err(|_| "ChatGPT資格情報をOSの資格情報ストアに保存できませんでした。".to_owned())
-    }
-    fn delete(&self, account: &str) -> Result<(), String> {
-        match Self::entry(account)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => {
-                Err("OSの資格情報ストアからChatGPT資格情報を削除できませんでした。".to_owned())
-            }
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

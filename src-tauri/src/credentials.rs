@@ -3,14 +3,15 @@ use crate::images::SearchProvider;
 use std::sync::OnceLock;
 use std::{fs::File, sync::Arc};
 
-#[cfg(any(unix, test))]
-pub(crate) mod bundle;
-#[cfg(windows)]
-mod purpose;
+mod bundle;
+#[cfg(feature = "credential-contract-test")]
+pub(crate) mod contract;
+use bundle::Store;
 mod resolve;
 pub(crate) use resolve::require_api_key;
-#[cfg(any(windows, test))]
 mod session_chunks;
+mod system_vault;
+pub(crate) use system_vault::SystemVault;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CredentialKind {
@@ -54,18 +55,16 @@ pub(crate) struct SystemCredentials {
     app_data: Arc<crate::storage::PreparedAppData>,
     #[cfg(unix)]
     shared_lock_data: Arc<OnceLock<Arc<crate::storage::PreparedAppData>>>,
-    #[cfg(unix)]
-    bundle_engine: bundle::Engine<UnixBundle>,
+    vault: SystemVault,
 }
 
 impl SystemCredentials {
-    pub(crate) fn new(app_data: Arc<crate::storage::PreparedAppData>) -> Self {
+    pub(crate) fn new(app_data: Arc<crate::storage::PreparedAppData>, vault: SystemVault) -> Self {
         Self {
             app_data,
             #[cfg(unix)]
             shared_lock_data: Arc::new(OnceLock::new()),
-            #[cfg(unix)]
-            bundle_engine: bundle::Engine::new(UnixBundle),
+            vault,
         }
     }
 
@@ -77,7 +76,7 @@ impl SystemCredentials {
         }
         #[cfg(not(unix))]
         {
-            Self::new(app_data)
+            Self::new(app_data, SystemVault::new("dev.mizu.pairrank.test"))
         }
     }
 
@@ -91,7 +90,7 @@ impl SystemCredentials {
         Self {
             app_data,
             shared_lock_data: Arc::new(shared_lock_data),
-            bundle_engine: bundle::Engine::new(UnixBundle),
+            vault: SystemVault::new("dev.mizu.pairrank.test"),
         }
     }
 
@@ -200,54 +199,49 @@ impl CredentialStore for SystemCredentials {
     }
 
     fn get(&self, kind: CredentialKind) -> Result<Option<String>, String> {
-        #[cfg(unix)]
-        {
+        if !self.vault.windows {
             let _guard = self.bundle_lock()?;
-            self.bundle_engine.get(Self::account(kind))
+            return bundle::get(&self.vault, Self::account(kind));
         }
-        #[cfg(windows)]
         if kind == CredentialKind::ChatGptSession {
-            let _guard =
-                CredentialSessionLock::acquire(self.lock_file(".chatgpt-chunks.lock").map_err(
-                    |_| "ChatGPT資格情報のプロセス間ロックを開けませんでした。".to_owned(),
-                )?)?;
-            self.app_data
-                .verify()
-                .map_err(|_| "ChatGPT接続の保存先が差し替えられました。".to_owned())?;
-            return session_chunks::get(&session_chunks::WindowsChunks);
+            let _guard = self.shared_file_lock(".chatgpt-chunks.lock")?;
+            return session_chunks::get(&self.vault);
         }
-        #[cfg(windows)]
-        {
-            purpose::get(&WindowsPurpose, Self::account(kind))
-        }
+        self.vault.read(Self::account(kind))
     }
 
     fn set(&self, kind: CredentialKind, key: &str) -> Result<(), String> {
-        #[cfg(unix)]
-        {
+        if !self.vault.windows {
             let _guard = self.bundle_lock()?;
-            self.bundle_engine.set(Self::account(kind), key)
+            return bundle::set(&self.vault, Self::account(kind), key);
         }
-        #[cfg(windows)]
         if kind == CredentialKind::ChatGptSession {
-            let _guard =
-                CredentialSessionLock::acquire(self.lock_file(".chatgpt-chunks.lock").map_err(
-                    |_| "ChatGPT資格情報のプロセス間ロックを開けませんでした。".to_owned(),
-                )?)?;
-            self.app_data
-                .verify()
-                .map_err(|_| "ChatGPT接続の保存先が差し替えられました。".to_owned())?;
-            return session_chunks::set(&session_chunks::WindowsChunks, key);
+            let _guard = self.shared_file_lock(".chatgpt-chunks.lock")?;
+            return session_chunks::set(&self.vault, key);
         }
-        #[cfg(windows)]
-        {
-            purpose::set(&WindowsPurpose, Self::account(kind), key)
+        let account = Self::account(kind);
+        if key.is_empty() {
+            self.vault.remove(account)
+        } else {
+            self.vault.write(account, key)
         }
     }
 }
 
-#[cfg(unix)]
 impl SystemCredentials {
+    #[cfg(windows)]
+    fn shared_file_lock(&self, name: &str) -> Result<CredentialSessionLock, String> {
+        let guard =
+            CredentialSessionLock::acquire(self.lock_file(name).map_err(|_| {
+                "ChatGPT資格情報のプロセス間ロックを開けませんでした。".to_owned()
+            })?)?;
+        self.app_data
+            .verify()
+            .map_err(|_| "ChatGPT接続の保存先が差し替えられました。".to_owned())?;
+        Ok(guard)
+    }
+
+    #[cfg(unix)]
     fn shared_file_lock(&self, name: &str) -> Result<CredentialSessionLock, String> {
         use rustix::fs::{Mode, OFlags, openat};
         let lock_data = self.lock_data()?;
@@ -279,88 +273,6 @@ impl SystemCredentials {
 
     fn bundle_lock(&self) -> Result<CredentialSessionLock, String> {
         self.shared_file_lock(".credentials-v1.lock")
-    }
-}
-
-#[cfg(unix)]
-struct UnixBundle;
-
-#[cfg(unix)]
-impl UnixBundle {
-    fn entry() -> Result<keyring::Entry, String> {
-        keyring::Entry::new("dev.mizu.pairrank", bundle::BUNDLE_ACCOUNT)
-            .map_err(|_| "OSの資格情報ストアを開けませんでした。".to_owned())
-    }
-}
-
-#[cfg(unix)]
-impl bundle::Store for UnixBundle {
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        if account != bundle::BUNDLE_ACCOUNT {
-            return Err("資格情報の保存先が不正です。".into());
-        }
-        match Self::entry()?.get_password() {
-            Ok(value) => Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err("OSの資格情報ストアから資格情報を取得できませんでした。".to_owned()),
-        }
-    }
-    fn write(&self, account: &str, value: &str) -> Result<(), String> {
-        if account != bundle::BUNDLE_ACCOUNT {
-            return Err("資格情報の保存先が不正です。".into());
-        }
-        Self::entry()?
-            .set_password(value)
-            .map_err(|_| "資格情報をOSの資格情報ストアに保存できませんでした。".to_owned())
-    }
-    fn remove(&self, account: &str) -> Result<(), String> {
-        if account != bundle::BUNDLE_ACCOUNT {
-            return Err("資格情報の保存先が不正です。".into());
-        }
-        match Self::entry()?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err("資格情報を削除できませんでした。".to_owned()),
-        }
-    }
-}
-
-#[cfg(windows)]
-struct WindowsPurpose;
-
-#[cfg(windows)]
-impl purpose::Store for WindowsPurpose {
-    fn read(&self, account: &str) -> Result<Option<String>, String> {
-        let entry = keyring::Entry::new("dev.mizu.pairrank", account)
-            .map_err(|_| "OSの資格情報ストアを開けませんでした。".to_owned())?;
-        match entry.get_password() {
-            Ok(key) => Ok(Some(key)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err("OSの資格情報ストアから資格情報を取得できませんでした。".to_owned()),
-        }
-    }
-    fn write(&self, account: &str, value: &str) -> Result<(), String> {
-        keyring::Entry::new("dev.mizu.pairrank", account)
-            .map_err(|_| "OSの資格情報ストアを開けませんでした。".to_owned())?
-            .set_password(value)
-            .map_err(|_| "資格情報をOSの資格情報ストアに保存できませんでした。".to_owned())
-    }
-    fn remove(&self, account: &str) -> Result<(), String> {
-        let entry = keyring::Entry::new("dev.mizu.pairrank", account)
-            .map_err(|_| "OSの資格情報ストアを開けませんでした。".to_owned())?;
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err("資格情報を削除できませんでした。".to_owned()),
-        }
-    }
-}
-
-#[cfg(test)]
-impl CredentialStore for bundle::tests::Fake {
-    fn get(&self, kind: CredentialKind) -> Result<Option<String>, String> {
-        self.locked_get(SystemCredentials::account(kind))
-    }
-    fn set(&self, kind: CredentialKind, value: &str) -> Result<(), String> {
-        self.locked_set(SystemCredentials::account(kind), value)
     }
 }
 
