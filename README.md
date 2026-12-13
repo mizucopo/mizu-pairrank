@@ -7,11 +7,13 @@
 
 ## ダウンロード
 
-[GitHub Releases](https://github.com/mizucopo/mizu-pairrank/releases) から、お使いのパソコンに合う ZIP をダウンロードして展開してください。
+[GitHub Releases](https://github.com/mizucopo/mizu-pairrank/releases) から、お使いのパソコンに合うファイルをダウンロードしてください。
 
 - **Windows**: 通常は `-windows-x64.zip` で終わる ZIP、ARM搭載PCは `-windows-arm64.zip` で終わる ZIP を選び、展開したフォルダー内のアプリ（`.exe`）を起動します。
 - **macOS（Apple Silicon）**: `-macos-arm64.zip` で終わる ZIP を選び、展開した `Mizu Pairrank.app` を「アプリケーション」フォルダーに移して起動します。
-- **Linux（x86_64）**: `mizu-pairrank-<バージョン>-linux-x86_64.zip` を選び、下の手順で起動します。
+- **Linux（x86_64）**: `mizu-pairrank-<バージョン>-linux-x86_64.AppImage` を選び、下の手順で起動します。
+
+macOS と Linux の対応版では、起動時に新しい安定版が見つかると[更新の案内](docs/user-guide.md#保存とアップデート)を表示します。Windows とアプリ内更新に対応していない旧版は、配布ファイルを使って手動で更新してください。
 
 **4.0.0 など旧識別子の版から更新する方へ**　同じドキュメントフォルダーを使えば、リスト・ランキング・画像はそのまま開けます。画像検索を使う場合は、APIキーの再入力や ChatGPT の再接続、疎通テストが必要です。更新前に[切り替え手順](docs/user-guide.md#アプリ識別子が変わる更新)を確認してください。
 
@@ -19,18 +21,18 @@
 
 ### Linux での起動
 
-Linux 版は Ubuntu 22.04 x64 でビルドしています。Ubuntu 22.04 のデスクトップ環境で、WebKitGTK 4.1 と GTK 3 のランタイムをインストールしてください。
+Linux 版は Ubuntu 22.04 x64 でビルドしています。Ubuntu 22.04 のデスクトップ環境で、WebKitGTK 4.1、GTK 3 と FUSE 2 のランタイムをインストールしてください。
 
 ```bash
 sudo apt update
-sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 xdg-user-dirs
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 xdg-user-dirs libfuse2
 ```
 
-ZIP を展開し、展開したフォルダーで次のコマンドを実行します。
+AppImage を自分が書き込めるフォルダーに保存し、`mizu-pairrank.AppImage` に名前を変えてから、そのフォルダーで実行してください。
 
 ```bash
-chmod +x mizu-pairrank
-./mizu-pairrank
+chmod +x mizu-pairrank.AppImage
+./mizu-pairrank.AppImage
 ```
 
 データは XDG のドキュメントフォルダー内の `mizu-pairrank` に保存します。ドキュメントフォルダーが未設定の場合は、起動前に `xdg-user-dirs-update` を実行してください。

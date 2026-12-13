@@ -52,7 +52,7 @@ npm run tauri -- dev --config '{"identifier":"dev.mizu.mizu-pairrank.dev"}'
 
 `.copier-answers.yml` の `tauri_identifier` と `src-tauri/tauri.conf.json` の `identifier` は `dev.mizu.mizu-pairrank` です。OS 別の上書きはありません。4.0.0 の識別子は `dev.mizu.pairrank` です。
 
-- Windows x64／ARM64 と Linux x86_64 の ZIP は実行ファイルを直接起動します。`tests/gui-smoke.sh` は標準の起動確認後、WebView 用ディレクトリがそれぞれ `%LOCALAPPDATA%`、`$XDG_DATA_HOME`（既定は `~/.local/share`）の下に新識別子で作られたことを確認します。言語設定は新しい領域では日本語から始まります。
+- Windows x64／ARM64 は ZIP から展開した実行ファイルを、Linux x86_64 は AppImage を起動します。`tests/gui-smoke.sh` は標準の起動確認後、WebView 用ディレクトリがそれぞれ `%LOCALAPPDATA%`、`$XDG_DATA_HOME`（既定は `~/.local/share`）の下に新識別子で作られたことを確認します。言語設定は新しい領域では日本語から始まります。
 - macOS ARM64 は展開したアプリの `Info.plist` の `CFBundleIdentifier` を照合します。表示言語は WKWebView の既定ストアに依存し、引き継ぎを保証しません。Homebrew も同じ ZIP を使います。[Tap の識別子検証](https://github.com/mizucopo/homebrew-tap/issues/31)と公開順を調整し、更新後の Cask でも確認してください。
 - ネイティブの Rust テストでは、一時ドキュメント内で旧識別子で比較と画像を保存し、新識別子で再度開いてリストの内容と画像のバイト列を照合します。資格情報は OS ストアをテスト用に置き換え、旧識別子の全 9 用途が新版では未設定になり、新版で保存・再起動・削除しても旧版の内容が変わらないことを検証します。
 
