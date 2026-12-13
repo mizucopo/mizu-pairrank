@@ -10,11 +10,16 @@ import { t, getLanguagePreference } from "./i18n.js";
 import { escapeHtml } from "./html.js";
 import { matchesSelectedTags } from "./tag-filter.js";
 import { tierRows } from "./tier.js";
-import type { Item, SearchProvider } from "./types.js";
+import type { Item, ReportFormat, SearchProvider } from "./types.js";
 
 const e = escapeHtml;
 const disabled = (state: AppState): string => (state.busy ? " disabled" : "");
 const number = (value: number): string => value.toFixed(2);
+const reportFormats: Record<ReportFormat, string> = {
+  pdf: "PDF",
+  html: "HTML",
+  markdown: "Markdown (.md)",
+};
 const providerNames: Record<SearchProvider, string> = {
   brave: "Brave",
   ollama: "Ollama",
@@ -310,7 +315,13 @@ function modalView(s: AppState): string {
     body = `<p>${e(t("「{name}」のリスト名・項目名・タグを ZIP ファイルに保存します。", { name: s.active?.name ?? "" }))}</p><p class="muted">${t("比較履歴・評価は含みません。")}</p>${exportImageOption(s)}${s.busy ? `<p role="status">${t("エクスポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
   } else if (modal.kind === "export-report") {
     title = t("{view}を出力", { view: modal.view === "ranking" ? t("ランキング") : t("Tier 表") });
-    body = `<p>${e(t("「{name}」の、現在のタグ絞り込みに一致する全項目を保存します。", { name: s.active?.name ?? "" }))}</p><label for="report-format">${t("ファイル形式")}</label><select id="report-format" data-focus="report-format"${disabled(s)}><option value="pdf"${s.reportFormat === "pdf" ? " selected" : ""}>PDF</option><option value="html"${s.reportFormat === "html" ? " selected" : ""}>HTML</option></select>${exportImageOption(s)}${s.busy ? `<p role="status">${t("表を作成・保存しています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-report-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+    const options = Object.entries(reportFormats)
+      .map(
+        ([format, label]) =>
+          `<option value="${format}"${s.reportFormat === format ? " selected" : ""}>${label}</option>`,
+      )
+      .join("");
+    body = `<p>${e(t("「{name}」の、現在のタグ絞り込みに一致する全項目を保存します。", { name: s.active?.name ?? "" }))}</p><label for="report-format">${t("ファイル形式")}</label><select id="report-format" data-focus="report-format"${disabled(s)}>${options}</select>${s.reportFormat === "markdown" ? "" : exportImageOption(s)}${s.busy ? `<p role="status">${t("表を作成・保存しています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-report-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
   } else if (modal.kind === "import-list") {
     title = t("リストをインポート");
     body = `<p>${t("Mizu Pairrank でエクスポートした ZIP ファイルから、リスト名・項目名・タグを取り込みます。画像が含まれる場合は画像も取り込みます。")}</p><p class="muted">${t("新しいリストとして追加します。既存のリストは変更せず、比較は最初から始められます。")}</p>${s.busy ? `<p role="status">${t("インポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-import"${disabled(s)}>${t("ファイルを選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;

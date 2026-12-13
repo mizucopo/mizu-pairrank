@@ -13,6 +13,7 @@ import type {
   ListState,
   PairProposal,
   Preference,
+  ReportFormat,
 } from "../src/lib/types.js";
 
 const openAiSettings = {
@@ -121,10 +122,10 @@ function setup(
   return { root, controller, api, state, pair };
 }
 
-function selectReportHtml(root: HTMLElement): void {
+function selectReportFormat(root: HTMLElement, format: ReportFormat): void {
   const select = root.querySelector<HTMLSelectElement>("#report-format");
   if (!select) throw new Error("Missing report format select");
-  select.value = "html";
+  select.value = format;
   select.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
@@ -539,7 +540,7 @@ describe("desktop app interaction", () => {
       expect(root.querySelector<HTMLInputElement>("#export-include-images")?.checked).toBe(false);
       expect(root.querySelector("dialog")?.textContent).toContain("画像");
       expect(root.querySelector("dialog")?.textContent).not.toContain("比較履歴・評価は含みません");
-      selectReportHtml(root);
+      selectReportFormat(root, "html");
       await click(root, controller, '[data-action="confirm-report-export"]');
       expect(
         savedReportDocument(api, api.saveReport.mock.calls.length - 1).body.textContent,
@@ -560,6 +561,47 @@ describe("desktop app interaction", () => {
       [state.id, state.revision, []],
       [state.id, state.revision, []],
     ]);
+  });
+
+  it.each([
+    ["ranking", "pdf"],
+    ["tier", "html"],
+  ] as const)("saves %s as text only after opting into %s images", async (view, previous) => {
+    const { root, controller, api, state } = setup();
+    state.tags = [{ id: 3, listId: 1, name: "柑橘" }];
+    state.items[1]!.tagIds = [3];
+    state.items[1]!.image = { path: "/private/fruit.png", sourceUrl: "https://private.invalid" };
+    await controller.initialize();
+    await controller.navigate(view);
+    await click(root, controller, '.tag-filter [data-action="toggle-tag"][data-id="3"]');
+    await click(root, controller, '[data-action="export-report"]');
+    selectReportFormat(root, previous);
+    root.querySelector<HTMLInputElement>("#export-include-images")!.click();
+    expect(controller.state.exportIncludeImages).toBe(true);
+    selectReportFormat(root, "markdown");
+    expect(root.querySelector("#report-format option[selected]")?.textContent).toBe(
+      "Markdown (.md)",
+    );
+    expect(root.querySelector("#export-include-images, #export-image-help")).toBeNull();
+    expect(root.querySelector("dialog")?.textContent).not.toContain("画像を含める");
+    await click(root, controller, '[data-action="confirm-report-export"]');
+
+    expect(api.reportImages).toHaveBeenCalledExactlyOnceWith(state.id, state.revision, []);
+    expect(api.saveReport).toHaveBeenCalledExactlyOnceWith(
+      "markdown",
+      expect.any(Uint8Array),
+      view,
+    );
+    const markdown = new TextDecoder("utf-8", { fatal: true }).decode(
+      api.saveReport.mock.calls[0]![1],
+    );
+    expect(markdown).toContain("# 好きな果物\n\n絞り込み: 柑橘");
+    expect(markdown).toContain(view === "ranking" ? "## ランキング" : "## Tier 表");
+    expect(markdown).toContain("- 1位: みかん（Tier C、タグ: 柑橘）");
+    expect(markdown).not.toMatch(/りんご|private|png|data:|https:/);
+    expect(root.querySelector(".notice")?.textContent).toContain("Markdown");
+    expect(root.querySelector("dialog")).toBeNull();
+    expect(controller.state.selectedTagIds).toEqual([3]);
   });
 
   it.each(["close button", "Escape"] as const)(
@@ -590,7 +632,7 @@ describe("desktop app interaction", () => {
         controller,
         `[data-action="export-${format === "ZIP" ? "list" : "report"}"]`,
       );
-      if (format === "HTML") selectReportHtml(root);
+      if (format === "HTML") selectReportFormat(root, "html");
       const checkbox = root.querySelector<HTMLInputElement>("#export-include-images");
       if (!checkbox) throw new Error("Missing export image option");
       expect(checkbox.checked).toBe(false);
@@ -623,7 +665,7 @@ describe("desktop app interaction", () => {
       .mockResolvedValueOnce(false)
       .mockRejectedValueOnce(new Error('<保存できません><img onerror="alert(1)">'));
     await click(root, controller, '[data-action="export-report"]');
-    selectReportHtml(root);
+    selectReportFormat(root, "html");
     const checkbox = root.querySelector<HTMLInputElement>("#export-include-images");
     if (!checkbox) throw new Error("Missing report image option");
     checkbox.checked = true;
@@ -662,7 +704,7 @@ describe("desktop app interaction", () => {
     await controller.initialize();
     await controller.navigate("ranking");
     await click(root, controller, '[data-action="export-report"]');
-    selectReportHtml(root);
+    selectReportFormat(root, "html");
     button(root, '[data-action="confirm-report-export"]').focus();
     button(root, '[data-action="confirm-report-export"]').click();
     await vi.waitFor(() => expect(api.saveReport).toHaveBeenCalledOnce());
@@ -705,7 +747,7 @@ describe("desktop app interaction", () => {
     await click(root, controller, '.tag-filter [data-action="toggle-tag"][data-id="4"]');
     const visibleNames = [...root.querySelectorAll(".rank-row h3")].map((node) => node.textContent);
     await click(root, controller, '[data-action="export-report"]');
-    selectReportHtml(root);
+    selectReportFormat(root, "html");
     await click(root, controller, '[data-action="confirm-report-export"]');
     const report = savedReportDocument(api);
     expect(report.body.textContent).toContain(state.name);
@@ -743,7 +785,7 @@ describe("desktop app interaction", () => {
       [...row.querySelectorAll(".tier-name")].map((node) => node.textContent),
     ]);
     await click(root, controller, '[data-action="export-report"]');
-    selectReportHtml(root);
+    selectReportFormat(root, "html");
     await click(root, controller, '[data-action="confirm-report-export"]');
     const report = savedReportDocument(api);
     expect(report.querySelector("h2")?.textContent).toContain("Tier 表");
@@ -778,7 +820,7 @@ describe("desktop app interaction", () => {
     await controller.navigate("ranking");
     await click(root, controller, '.tag-filter [data-action="toggle-tag"][data-id="3"]');
     await click(root, controller, '[data-action="export-report"]');
-    selectReportHtml(root);
+    selectReportFormat(root, "html");
     await click(root, controller, '[data-action="confirm-report-export"]');
     const report = savedReportDocument(api);
     expect(report.body.textContent).toContain("未割当");

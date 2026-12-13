@@ -10,8 +10,10 @@ describe("report IPC transport", () => {
   it.each<[ReportView, ReportFormat]>([
     ["ranking", "html"],
     ["ranking", "pdf"],
+    ["ranking", "markdown"],
     ["tier", "html"],
     ["tier", "pdf"],
+    ["tier", "markdown"],
   ])("passes raw bytes with the %s view and %s format metadata", async (view, format) => {
     const bytes = new Uint8Array(new ArrayBuffer(16), 3, 5);
     bytes.set([37, 80, 68, 70, 45]);

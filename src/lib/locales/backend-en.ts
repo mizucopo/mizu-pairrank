@@ -112,6 +112,8 @@ export const backendEn: Record<string, string> = {
     "Images exceed 50 MiB. Try again without images.",
   "レポートは50MiBまで保存できます。画像なしで再試行してください。":
     "Reports can be up to 50 MiB. Try again without images.",
+  "レポートは50MiBまで保存できます。タグで絞り込んで再試行してください。":
+    "Reports can be up to 50 MiB. Filter by tag and try again.",
   "レポートの形式が正しくありません。ランキングを読み直して再試行してください。":
     "The report format is invalid. Reload the ranking and try again.",
   "レポートを保存できませんでした。保存先の権限と空き容量を確認してください。":
