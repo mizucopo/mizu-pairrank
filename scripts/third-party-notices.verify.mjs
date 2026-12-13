@@ -105,9 +105,16 @@ test("rejects unknown licensing and installed versions different from the lockfi
   assert.throws(() => generateNotices(root), /Install differs from lockfile/);
 });
 
-test("uses reviewed missing-file inputs only for the pinned version and integrity", (t) => {
-  const { root, writeJson, packages, inputs } = fixture(t);
+test("SPDX metadata still requires license terms pinned to the exact package", (t) => {
+  const { root, write, writeJson, packages, inputs } = fixture(t);
+  write("node_modules/runtime/LICENSE.spdx", "PackageLicenseDeclared: MIT");
+  writeJson("node_modules/runtime/package.json", {
+    name: "runtime",
+    version: "1.0.0",
+    license: "MIT OR Apache-2.0",
+  });
   rmSync(resolve(root, "node_modules/runtime/LICENSE"));
+  assert.throws(() => generateNotices(root), /Missing license text/);
   packages["node_modules/runtime"].integrity = "reviewed integrity";
   inputs.missingLicensePackages.runtime = {
     version: "1.0.0",
@@ -116,7 +123,12 @@ test("uses reviewed missing-file inputs only for the pinned version and integrit
   };
   writeJson("package-lock.json", { packages });
   writeJson("scripts/third-party-license-inputs.json", inputs);
-  assert.doesNotThrow(() => generateNotices(root));
+  const notices = generateNotices(root);
+  assert.match(notices, /reviewed upstream declaration/);
+  assert.match(notices, /PackageLicenseDeclared: MIT/);
+  write("node_modules/runtime/LICENSE.spdx", "");
+  assert.throws(() => generateNotices(root), /Missing license text/);
+  write("node_modules/runtime/LICENSE.spdx", "PackageLicenseDeclared: MIT");
   packages["node_modules/runtime"].integrity = "changed package bytes";
   writeJson("package-lock.json", { packages });
   assert.throws(() => generateNotices(root), /Missing license text/);

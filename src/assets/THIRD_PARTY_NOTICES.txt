@@ -42,12 +42,26 @@ Source: npm:@tauri-apps/api@2.13.0/LICENSE-MIT
 License/notice text: 5
 
 ==============================================================================
+@tauri-apps/plugin-updater@2.14.1
+Installed path: node_modules/@tauri-apps/plugin-updater
+Declared license: MIT OR Apache-2.0
+
+Source: https://github.com/tauri-apps/plugins-workspace/blob/128190689dbe59b59d344e01bf07b00862aa3791/plugins/updater/LICENSE_MIT
+License/notice text: 5
+
+Source: npm:@tauri-apps/plugin-updater@2.14.1/dist-js/index.js
+License/notice text: 6
+
+Source: npm:@tauri-apps/plugin-updater@2.14.1/LICENSE.spdx
+License/notice text: 7
+
+==============================================================================
 base64-js@1.5.1
 Installed path: node_modules/base64-js
 Declared license: MIT
 
 Source: npm:base64-js@1.5.1/LICENSE
-License/notice text: 6
+License/notice text: 8
 
 ==============================================================================
 brotli@2.1.0
@@ -55,10 +69,10 @@ Installed path: node_modules/brotli
 Declared license: MIT
 
 Source: https://registry.npmjs.org/brotli/2.1.0
-License/notice text: 7
+License/notice text: 9
 
 Source: https://raw.githubusercontent.com/spdx/license-list-data/main/text/MIT.txt
-License/notice text: 8
+License/notice text: 10
 
 ==============================================================================
 dfa@2.0.0
@@ -66,10 +80,10 @@ Installed path: node_modules/dfa
 Declared license: MIT
 
 Source: https://registry.npmjs.org/dfa/2.0.0
-License/notice text: 7
+License/notice text: 9
 
 Source: https://raw.githubusercontent.com/spdx/license-list-data/main/text/MIT.txt
-License/notice text: 8
+License/notice text: 10
 
 ==============================================================================
 fflate@0.8.3
@@ -77,7 +91,7 @@ Installed path: node_modules/fflate
 Declared license: MIT
 
 Source: npm:fflate@0.8.3/LICENSE
-License/notice text: 9
+License/notice text: 11
 
 ==============================================================================
 fontkit@3.0.0
@@ -85,7 +99,7 @@ Installed path: node_modules/fontkit
 Declared license: MIT
 
 Source: npm:fontkit@3.0.0/LICENSE
-License/notice text: 10
+License/notice text: 12
 
 ==============================================================================
 linebreak@2.0.0
@@ -93,7 +107,7 @@ Installed path: node_modules/linebreak
 Declared license: MIT
 
 Source: npm:linebreak@2.0.0/LICENSE
-License/notice text: 10
+License/notice text: 12
 
 ==============================================================================
 pdfkit@0.21.0
@@ -101,7 +115,7 @@ Installed path: node_modules/pdfkit
 Declared license: MIT
 
 Source: npm:pdfkit@0.21.0/LICENSE
-License/notice text: 11
+License/notice text: 13
 
 ==============================================================================
 pdfmake@0.3.15
@@ -109,7 +123,7 @@ Installed path: node_modules/pdfmake
 Declared license: MIT
 
 Source: npm:pdfmake@0.3.15/LICENSE
-License/notice text: 12
+License/notice text: 14
 
 ==============================================================================
 png-js@3.0.0
@@ -117,7 +131,7 @@ Installed path: node_modules/png-js
 Declared license: MIT
 
 Source: npm:png-js@3.0.0/LICENSE
-License/notice text: 13
+License/notice text: 15
 
 ==============================================================================
 restructure@3.0.2
@@ -125,7 +139,7 @@ Installed path: node_modules/restructure
 Declared license: MIT
 
 Source: npm:restructure@3.0.2/LICENSE
-License/notice text: 14
+License/notice text: 16
 
 ==============================================================================
 sax@1.6.1
@@ -133,7 +147,7 @@ Installed path: node_modules/sax
 Declared license: BlueOak-1.0.0
 
 Source: npm:sax@1.6.1/LICENSE.md
-License/notice text: 15
+License/notice text: 17
 
 ==============================================================================
 unicode-properties@2.0.2
@@ -141,7 +155,7 @@ Installed path: node_modules/unicode-properties
 Declared license: MIT
 
 Source: npm:unicode-properties@2.0.2/LICENSE
-License/notice text: 16
+License/notice text: 18
 
 ==============================================================================
 unicode-segmenter@0.17.3
@@ -149,7 +163,7 @@ Installed path: node_modules/unicode-segmenter
 Declared license: MIT
 
 Source: npm:unicode-segmenter@0.17.3/LICENSE
-License/notice text: 17
+License/notice text: 19
 
 ==============================================================================
 unicode-trie@3.0.0
@@ -157,7 +171,7 @@ Installed path: node_modules/unicode-trie
 Declared license: MIT
 
 Source: npm:unicode-trie@3.0.0/LICENSE
-License/notice text: 16
+License/notice text: 18
 
 ==============================================================================
 xmldoc@2.0.3
@@ -165,7 +179,7 @@ Installed path: node_modules/xmldoc
 Declared license: MIT
 
 Source: npm:xmldoc@2.0.3/LICENSE
-License/notice text: 18
+License/notice text: 20
 
 ==============================================================================
 @noble/hashes (included in pdfmake@0.3.15)
@@ -192,7 +206,7 @@ License text source version: 1.5.1
 Declared license: MIT
 
 Source: npm:base64-js@1.5.1/LICENSE
-License/notice text: 6
+License/notice text: 8
 
 ==============================================================================
 brotli (included in pdfmake@0.3.15)
@@ -201,10 +215,10 @@ License text source version: 2.1.0
 Declared license: MIT
 
 Source: https://registry.npmjs.org/brotli/2.1.0
-License/notice text: 7
+License/notice text: 9
 
 Source: https://raw.githubusercontent.com/spdx/license-list-data/main/text/MIT.txt
-License/notice text: 8
+License/notice text: 10
 
 ==============================================================================
 buffer (included in pdfmake@0.3.15)
@@ -213,7 +227,7 @@ License text source version: 6.0.3
 Declared license: MIT
 
 Source: https://registry.npmjs.org/buffer/-/buffer-6.0.3.tgz#package/LICENSE
-License/notice text: 19
+License/notice text: 21
 
 ==============================================================================
 core-js (included in pdfmake@0.3.15)
@@ -222,7 +236,7 @@ License text source version: 3.51.0
 Declared license: MIT
 
 Source: https://registry.npmjs.org/core-js/-/core-js-3.51.0.tgz#package/LICENSE
-License/notice text: 20
+License/notice text: 22
 
 ==============================================================================
 dfa (included in pdfmake@0.3.15)
@@ -231,10 +245,10 @@ License text source version: 2.0.0
 Declared license: MIT
 
 Source: https://registry.npmjs.org/dfa/2.0.0
-License/notice text: 7
+License/notice text: 9
 
 Source: https://raw.githubusercontent.com/spdx/license-list-data/main/text/MIT.txt
-License/notice text: 8
+License/notice text: 10
 
 ==============================================================================
 events (included in pdfmake@0.3.15)
@@ -243,7 +257,7 @@ License text source version: 3.3.0
 Declared license: MIT
 
 Source: https://registry.npmjs.org/events/-/events-3.3.0.tgz#package/LICENSE
-License/notice text: 21
+License/notice text: 23
 
 ==============================================================================
 expose-loader (included in pdfmake@0.3.15)
@@ -252,7 +266,7 @@ License text source version: 5.0.1
 Declared license: MIT
 
 Source: https://registry.npmjs.org/expose-loader/-/expose-loader-5.0.1.tgz#package/LICENSE
-License/notice text: 22
+License/notice text: 24
 
 ==============================================================================
 fflate (included in pdfmake@0.3.15)
@@ -261,7 +275,7 @@ License text source version: 0.8.3
 Declared license: MIT
 
 Source: npm:fflate@0.8.3/LICENSE
-License/notice text: 9
+License/notice text: 11
 
 ==============================================================================
 file-saver (included in pdfmake@0.3.15)
@@ -270,7 +284,7 @@ License text source version: 2.0.5
 Declared license: MIT
 
 Source: https://registry.npmjs.org/file-saver/-/file-saver-2.0.5.tgz#package/LICENSE.md
-License/notice text: 23
+License/notice text: 25
 
 ==============================================================================
 fontkit (included in pdfmake@0.3.15)
@@ -279,7 +293,7 @@ License text source version: 3.0.0
 Declared license: MIT
 
 Source: npm:fontkit@3.0.0/LICENSE
-License/notice text: 10
+License/notice text: 12
 
 ==============================================================================
 ieee754 (included in pdfmake@0.3.15)
@@ -288,7 +302,7 @@ License text source version: 1.2.1
 Declared license: BSD-3-Clause
 
 Source: https://registry.npmjs.org/ieee754/-/ieee754-1.2.1.tgz#package/LICENSE
-License/notice text: 24
+License/notice text: 26
 
 ==============================================================================
 linebreak (included in pdfmake@0.3.15)
@@ -297,7 +311,7 @@ License text source version: 2.0.0
 Declared license: MIT
 
 Source: npm:linebreak@2.0.0/LICENSE
-License/notice text: 10
+License/notice text: 12
 
 ==============================================================================
 pdfkit (included in pdfmake@0.3.15)
@@ -306,7 +320,7 @@ License text source version: 0.21.0
 Declared license: MIT
 
 Source: npm:pdfkit@0.21.0/LICENSE
-License/notice text: 11
+License/notice text: 13
 
 ==============================================================================
 png-js (included in pdfmake@0.3.15)
@@ -315,7 +329,7 @@ License text source version: 3.0.0
 Declared license: MIT
 
 Source: npm:png-js@3.0.0/LICENSE
-License/notice text: 13
+License/notice text: 15
 
 ==============================================================================
 process (included in pdfmake@0.3.15)
@@ -324,7 +338,7 @@ License text source version: 0.11.10
 Declared license: MIT
 
 Source: https://registry.npmjs.org/process/-/process-0.11.10.tgz#package/LICENSE
-License/notice text: 25
+License/notice text: 27
 
 ==============================================================================
 restructure (included in pdfmake@0.3.15)
@@ -333,7 +347,7 @@ License text source version: 3.0.2
 Declared license: MIT
 
 Source: npm:restructure@3.0.2/LICENSE
-License/notice text: 14
+License/notice text: 16
 
 ==============================================================================
 sax (included in pdfmake@0.3.15)
@@ -342,7 +356,7 @@ License text source version: 1.6.1
 Declared license: BlueOak-1.0.0
 
 Source: npm:sax@1.6.1/LICENSE.md
-License/notice text: 15
+License/notice text: 17
 
 ==============================================================================
 unicode-properties (included in pdfmake@0.3.15)
@@ -351,7 +365,7 @@ License text source version: 2.0.2
 Declared license: MIT
 
 Source: npm:unicode-properties@2.0.2/LICENSE
-License/notice text: 16
+License/notice text: 18
 
 ==============================================================================
 unicode-trie (included in pdfmake@0.3.15)
@@ -360,7 +374,7 @@ License text source version: 3.0.0
 Declared license: MIT
 
 Source: npm:unicode-trie@3.0.0/LICENSE
-License/notice text: 16
+License/notice text: 18
 
 ==============================================================================
 webpack (included in pdfmake@0.3.15)
@@ -369,25 +383,25 @@ License text source version: 5.111.1
 Declared license: MIT
 
 Source: https://registry.npmjs.org/webpack/-/webpack-5.111.1.tgz#package/LICENSE
-License/notice text: 22
+License/notice text: 24
 
 ==============================================================================
 Original copyright/license comments retained from the pdfmake source map
 
 Source: pdfmake@0.3.15/build/pdfmake.js.map
-License/notice text: 26
+License/notice text: 28
 
 ==============================================================================
 Additional upstream data and source terms
 
 Source: https://www.unicode.org/license.txt
-License/notice text: 27
+License/notice text: 29
 
 Source: https://www.apache.org/licenses/LICENSE-2.0.txt (Apache-2.0 terms for the Google copyright headers in brotli/dec)
-License/notice text: 28
+License/notice text: 30
 
 Source: https://registry.color.org/profile-library/ (sRGB2014 profile embedded from npm:pdfkit@0.21.0/js/data/sRGB_IEC61966_2_1.icc; SHA-256: 384b832de3412066743b52a75ee906b6fb9fb8d9e09e936fc2c43223815c6e0a)
-License/notice text: 29
+License/notice text: 31
 
 LICENSE AND NOTICE TEXTS
 
@@ -675,6 +689,37 @@ SOFTWARE.
 ==============================================================================
 License/notice text: 6
 
+// Copyright 2019-2023 Tauri Programme within The Commons Conservancy
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
+
+==============================================================================
+License/notice text: 7
+
+SPDXVersion: SPDX-2.1
+DataLicense: CC0-1.0
+PackageName: tauri
+DataFormat: SPDXRef-1
+PackageSupplier: Organization: The Tauri Programme in the Commons Conservancy
+PackageHomePage: https://tauri.app
+PackageLicenseDeclared: Apache-2.0
+PackageLicenseDeclared: MIT
+PackageCopyrightText: 2019-2022, The Tauri Programme in the Commons Conservancy
+PackageSummary: <text>Tauri is a rust project that enables developers to make secure
+and small desktop applications using a web frontend.
+                </text>
+PackageComment: <text>The package includes the following libraries; see
+Relationship information.
+                </text>
+Created: 2019-05-20T09:00:00Z
+PackageDownloadLocation: git://github.com/tauri-apps/tauri
+PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
+PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
+Creator: Person: Daniel Thompson-Yvetot
+
+==============================================================================
+License/notice text: 8
+
 The MIT License (MIT)
 
 Copyright (c) 2014 Jameson Little
@@ -698,14 +743,14 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 7
+License/notice text: 9
 
 Upstream package licensing declaration: MIT
 Upstream author metadata: "Devon Govett <devongovett@gmail.com>"
 No separate license/copyright file is published in this package.
 
 ==============================================================================
-License/notice text: 8
+License/notice text: 10
 
 MIT License
 
@@ -725,7 +770,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTI
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 9
+License/notice text: 11
 
 MIT License
 
@@ -750,7 +795,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-License/notice text: 10
+License/notice text: 12
 
 MIT License
 
@@ -775,7 +820,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-License/notice text: 11
+License/notice text: 13
 
 MIT LICENSE
 Copyright (c) 2014 Devon Govett
@@ -787,7 +832,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 12
+License/notice text: 14
 
 The MIT License (MIT)
 
@@ -812,7 +857,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 13
+License/notice text: 15
 
 MIT License
 
@@ -837,7 +882,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-License/notice text: 14
+License/notice text: 16
 
 MIT License
 
@@ -862,7 +907,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-License/notice text: 15
+License/notice text: 17
 
 # Blue Oak Model License
 
@@ -921,7 +966,7 @@ will be liable to anyone for any damages related to this
 software or this license, under any kind of legal claim.***
 
 ==============================================================================
-License/notice text: 16
+License/notice text: 18
 
 Copyright 2018
 
@@ -932,7 +977,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 17
+License/notice text: 19
 
 MIT License
 
@@ -957,7 +1002,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-License/notice text: 18
+License/notice text: 20
 
 Copyright 2012 Nick Farina.
 All rights reserved.
@@ -984,7 +1029,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 19
+License/notice text: 21
 
 The MIT License (MIT)
 
@@ -1009,7 +1054,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 20
+License/notice text: 22
 
 Copyright (c) 2013–2025 Denis Pushkarev (zloirock.ru)
 Copyright (c) 2025–2026 CoreJS Company (core-js.io)
@@ -1033,7 +1078,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 21
+License/notice text: 23
 
 MIT
 
@@ -1059,7 +1104,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 22
+License/notice text: 24
 
 Copyright JS Foundation and other contributors
 
@@ -1083,7 +1128,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 23
+License/notice text: 25
 
 The MIT License
 
@@ -1098,7 +1143,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
   [1]: http://eligrey.com
 
 ==============================================================================
-License/notice text: 24
+License/notice text: 26
 
 Copyright 2008 Fair Oaks Labs, Inc.
 
@@ -1113,7 +1158,7 @@ Redistribution and use in source and binary forms, with or without modification,
 THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-License/notice text: 25
+License/notice text: 27
 
 (The MIT License)
 
@@ -1139,7 +1184,7 @@ TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-License/notice text: 26
+License/notice text: 28
 
 /* Copyright 2013 Google Inc. All Rights Reserved.
 
@@ -1350,7 +1395,7 @@ License/notice text: 26
 // The above copyright notice and this permission notice shall be included
 
 ==============================================================================
-License/notice text: 27
+License/notice text: 29
 
 UNICODE LICENSE V3
 
@@ -1393,7 +1438,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ==============================================================================
-License/notice text: 28
+License/notice text: 30
 
 Apache License
                            Version 2.0, January 2004
@@ -1598,7 +1643,7 @@ Apache License
    limitations under the License.
 
 ==============================================================================
-License/notice text: 29
+License/notice text: 31
 
 Copyright International Color Consortium, 2015
 

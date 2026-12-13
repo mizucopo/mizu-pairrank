@@ -11,6 +11,7 @@ import {
 import { AppController, answers } from "./lib/controller.js";
 import type { AppState, Modal } from "./lib/controller.js";
 import type { AppApi, SearchProvider } from "./lib/types.js";
+import { startUpdater } from "./lib/updater.js";
 import { renderApp } from "./lib/view.js";
 
 function draftField(value: string | undefined): value is keyof AppState["drafts"] {
@@ -34,8 +35,9 @@ export function mountApp(
 ): AppController {
   initializeLanguage();
   root.tabIndex = -1;
+  let refreshUpdater: (() => void) | undefined;
   const controller = new AppController(backend, render, (status) => {
-    if (isTauri()) void invoke("settings_write_status", { status });
+    if (isTauri()) void invoke("settings_write_status", { status }).catch(() => {});
   });
   type ButtonFocus = {
     key: string;
@@ -239,6 +241,7 @@ export function mountApp(
         renderedTagEditor.scrollLeft = tagScroll.left;
       }
     }
+    refreshUpdater?.();
   }
   root.addEventListener("input", (event) => {
     const target = event.target;
@@ -257,7 +260,10 @@ export function mountApp(
     else if (field === "braveKey" || field === "ollamaKey" || field === "openaiKey") {
       const provider = searchProvider(field.slice(0, -3));
       if (provider) controller.editSearchSetting(provider, target.value);
-    } else if (draftField(field)) controller.state.drafts[field] = target.value;
+    } else if (draftField(field)) {
+      controller.state.drafts[field] = target.value;
+      refreshUpdater?.();
+    }
   });
   root.addEventListener("compositionend", (event) => {
     const target = event.target;
@@ -580,6 +586,19 @@ export function mountApp(
     true,
   );
   render();
+  if (isTauri()) {
+    const state = controller.state;
+    refreshUpdater = startUpdater(
+      () =>
+        state.busy ||
+        state.modal !== null ||
+        state.bulkRun !== null ||
+        state.drafts.items.length > 0 ||
+        state.testingProviders.length > 0 ||
+        state.pendingSettings.size > 0 ||
+        Object.keys(state.settingErrors).length > 0,
+    );
+  }
   return controller;
 }
 initializeLanguage();
