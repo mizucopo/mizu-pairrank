@@ -293,6 +293,16 @@ describe("Markdown reports", () => {
     expect(markdown).toContain(String.raw`タグ: \*探索\* \&amp\; \<b\>`);
   });
 
+  it("distinguishes an active filter named なし and tags containing the separator", () => {
+    const state = list([item(1, 50), item(2, 30, [10, 20])]);
+    state.tags[0]!.name = "なし";
+    state.tags[1]!.name = "和風・RPG";
+    const markdown = reportMarkdown(createReport(state, "ranking", [10]));
+    expect(markdown).toContain('絞り込み: "なし"');
+    expect(markdown).toContain('タグ: "なし"・"和風・RPG"');
+    expect(markdown).not.toContain("日本語の項目001");
+  });
+
   it("reports an empty filter result without falling back to the full list", () => {
     const markdown = reportMarkdown(createReport(list([item(1)]), "tier", [10]));
     expect(markdown).toContain("絞り込み: 果物");

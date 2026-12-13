@@ -41,6 +41,9 @@ describe("localized messages and reports", () => {
     const markdown = reportMarkdown({ ...report, selectedTagNames: ["果物", "赤色"] });
     expect(markdown).toContain("Filter: 果物, 赤色 (match all)");
     expect(markdown).toContain("## Ranking\n\n- Rank 1: りんご (Tier C, tags: 果物, 赤色)");
+    expect(reportMarkdown({ ...report, selectedTagNames: ["None", "red, blue"] })).toContain(
+      'Filter: "None", "red\\, blue" (match all)',
+    );
   });
 
   it("translates report labels while preserving and escaping user text", () => {

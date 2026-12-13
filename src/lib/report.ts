@@ -91,9 +91,16 @@ function markdownText(text: string): string {
 }
 
 function markdownTags(names: string[]): string {
-  return names.length
-    ? names.map(markdownText).join(getLocale() === "ja" ? "・" : ", ")
-    : t("なし");
+  const none = t("なし");
+  if (!names.length) return none;
+  const separator = getLocale() === "ja" ? "・" : ", ";
+  return names
+    .map((name) => {
+      if (name === none || name.includes(separator.trim()) || name.includes('"'))
+        return `"${markdownText(name.replaceAll('"', '""'))}"`;
+      return markdownText(name);
+    })
+    .join(separator);
 }
 
 function markdownItem(entry: ReportEntry): string {
