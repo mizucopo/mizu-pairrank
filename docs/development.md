@@ -40,7 +40,7 @@ Rust依存の脆弱性は、[Security Checks](security-checks.md#rust-cargo-audi
 配布前は各 OS でテスト専用の OS ユーザーとダミーキーを使います。次のように Tauri の識別子を変更すると、認証情報を配布版から分離できます。リストと画像の保存先は識別子を変更しても同じドキュメントフォルダー内です。
 
 ```bash
-npm run tauri -- dev --config '{"identifier":"dev.mizu.pairrank.dev"}'
+npm run tauri -- dev --config '{"identifier":"dev.mizu.mizu-pairrank.dev"}'
 ```
 
 1. 未使用の識別子で Brave と Ollama のキーを保存し、片方を差し替えます。アプリを終了して同じ識別子で起動し、設定画面で「保存済みの設定を読み込む」を押し、両方のキー欄が伏せ字になり、まだ検索に使えないことを確認します。ダミーキーで実サービスへの疎通テストは実行しません。
@@ -48,7 +48,19 @@ npm run tauri -- dev --config '{"identifier":"dev.mizu.pairrank.dev"}'
 3. macOS のキーチェーンと Linux の Secret Service では、上記の識別子とアカウント `credentials-v1` の組み合わせが保存中は 1 件であることを確認します。Linux ではストアが利用できない間は変更に失敗し、復旧後に元の値が残ることも確認します。
 4. Windows の資格情報マネージャーでは `brave-image-search` と `ollama-web-search` がそれぞれ同じ識別子の下で 1 件ずつになり、差し替えても増えないことを確認します。通常のキーの上限は UTF-16 で 2,560 バイトです。ChatGPT セッションはマニフェストと分割したバイト列で保存します。
 
+### 配布版の識別子と切り替えの検証
+
+`.copier-answers.yml` の `tauri_identifier` と `src-tauri/tauri.conf.json` の `identifier` は `dev.mizu.mizu-pairrank` です。OS 別の上書きはありません。4.0.0 の識別子は `dev.mizu.pairrank` です。
+
+- Windows x64／ARM64 と Linux x86_64 の ZIP は実行ファイルを直接起動します。`tests/gui-smoke.sh` は標準の起動確認後、WebView 用ディレクトリがそれぞれ `%LOCALAPPDATA%`、`$XDG_DATA_HOME`（既定は `~/.local/share`）の下に新識別子で作られたことを確認します。言語設定は新しい領域では日本語から始まります。
+- macOS ARM64 は展開したアプリの `Info.plist` の `CFBundleIdentifier` を照合します。表示言語は WKWebView の既定ストアに依存し、引き継ぎを保証しません。Homebrew も同じ ZIP を使います。[Tap の識別子検証](https://github.com/mizucopo/homebrew-tap/issues/31)と公開順を調整し、更新後の Cask でも確認してください。
+- ネイティブの Rust テストでは、一時ドキュメント内で旧識別子で比較と画像を保存し、新識別子で再度開いてリストの内容と画像のバイト列を照合します。資格情報は OS ストアをテスト用に置き換え、旧識別子の全 9 用途が新版では未設定になり、新版で保存・再起動・削除しても旧版の内容が変わらないことを検証します。
+
+実機ではテスト専用ユーザーで、配布経路ごとに新規起動と[旧版からの切り替え](user-guide.md#アプリ識別子が変わる更新)を分けて確認します。新規ではリストと画像検索の設定が空であること、切り替えでは旧版で作ったリスト・順位・画像が残り、旧版で保存したダミーキーを新版で読み込めないことを確認します。OS ストアで旧識別子の項目が残ることも確認してください。
+
 ### 疎通テストと旧版への復旧
+
+以下の復旧操作は両方の版が**同じ識別子**を使う場合に限ります。識別子が変わった場合、新版で再入力しても旧識別子の保存内容は変わりません。
 
 疎通テストはサービスごとに実行します。テスト中は試行IDを、成功後は接続条件のダイジェストと識別子をOSの資格情報ストアに保存します。APIキーやChatGPTトークンはフロントエンドに読み戻しません。Windowsではサービス別の確認結果を個別の項目に保存し、キーやセッションの形式は変わりません。
 
