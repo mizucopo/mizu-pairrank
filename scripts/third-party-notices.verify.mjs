@@ -195,10 +195,13 @@ test("Windows, Linux and macOS ship both OFLs and the complete NOTICE", (t) => {
     config.bundle.resources,
     Object.fromEntries(files.map((name) => [`../src/assets/${name}`, `licenses/${name}`])),
   );
-  const workflow = readFileSync(resolve(repository, ".github/workflows/tauri-build.yml"), "utf8");
-  assert.match(workflow, /tauri-licenses\.py stage \$staging/);
-  assert.match(workflow, /tauri-licenses\.py stage "\$staging"/);
-  assert.match(workflow, /tauri-licenses\.py verify ".*Contents\/Resources\/licenses"/);
+  for (const name of ["tauri-build.yml", "tauri-quality-checks.yml"]) {
+    const workflow = readFileSync(resolve(repository, ".github/workflows", name), "utf8");
+    assert.match(workflow, /tauri-licenses\.py stage \$staging/);
+    assert.match(workflow, /tauri-licenses\.py verify \$destination/);
+    assert.match(workflow, /tauri-licenses\.py appimage "\$PACKAGE"/);
+    assert.match(workflow, /tauri-licenses\.py verify ".*Contents\/Resources\/licenses"/);
+  }
 
   const root = mkdtempSync(resolve(tmpdir(), "pairrank-distribution-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
