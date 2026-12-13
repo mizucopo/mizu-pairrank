@@ -1,4 +1,4 @@
-_commit: 6136b31
+_commit: fb29e3a
 _src_path: git@github.com:mizucopo/repo-template.git
 author_email: mizu.copo@gmail.com
 author_name: みず
@@ -16,7 +16,6 @@ tauri_distribution_licenses:
 - src/assets/NotoEmoji-OFL.txt
 - src/assets/THIRD_PARTY_NOTICES.txt
 tauri_identifier: dev.mizu.pairrank
-tauri_package_name: mizu-pairrank
 tauri_product_name: Mizu Pairrank
 tauri_release_commit: main
 tauri_release_targets:
@@ -25,7 +24,6 @@ tauri_release_targets:
 - aarch64-pc-windows-msvc
 - aarch64-apple-darwin
 tauri_updater_public_key: ''
-tauri_updater_repository: ''
 tauri_updater_targets: []
 use_chrome_extension: false
 use_docker: false
