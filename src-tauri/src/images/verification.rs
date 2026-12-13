@@ -16,6 +16,9 @@ const AUTH_REJECTIONS: &[&str] = &[
     "OpenAIのAPIキーを認証できませんでした。APIキーを確認して保存し直してください。",
     "ChatGPTの接続を認証できませんでした。接続し直してください。",
     "ChatGPTの接続が失効しました。サインインし直してください。",
+    "ChatGPTのクライアント登録が無効です。新しいアカウントとして接続してください。",
+    "ChatGPTプランの使用が選択したアカウント・ワークスペースまたはポリシーで制限されています。利用条件をアカウント・ワークスペースの管理者に確認してください。",
+    "ChatGPTプランの接続経路が利用を許可されていません。アプリの更新・対応状況を確認してください。",
     "ChatGPTの接続を更新できません。サインインし直してください。",
     "ChatGPTプランの使用許可がなくなりました。接続し直してください。",
     "ChatGPTプランの使用権限を確認できませんでした。選択したアカウントとアプリの接続・許可設定を確認してください。",
@@ -30,11 +33,14 @@ pub(crate) fn is_connection_error(message: &str) -> bool {
             | "選択した検索サービスのAPIキーを設定してください。"
             | "先にChatGPTに接続してください。"
             | "OSの資格情報ストアから資格情報を取得できませんでした。"
+            | "OSの資格情報ストアからChatGPT資格情報を取得できませんでした。"
             | "OSの資格情報ストアを開けませんでした。"
             | "保存された資格情報の形式が不正です。既存の値は保持されています。"
-    ) || AUTH_REJECTIONS
-        .iter()
-        .any(|prefix| message.starts_with(prefix))
+    ) || super::is_catalog_auth_error(message)
+        || crate::openai::model_unavailable(message)
+        || AUTH_REJECTIONS
+            .iter()
+            .any(|prefix| message.starts_with(prefix))
 }
 
 #[derive(Deserialize)]

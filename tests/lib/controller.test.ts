@@ -106,7 +106,9 @@ function backend(first = list(), second = list(2)) {
     searchSettings: vi.fn<AppApi["searchSettings"]>().mockResolvedValue(settings),
     testSearchConnection: vi.fn<AppApi["testSearchConnection"]>().mockResolvedValue(undefined),
     setApiKey: vi.fn<AppApi["setApiKey"]>().mockResolvedValue(undefined),
-    saveOpenAiSettings: vi.fn<AppApi["saveOpenAiSettings"]>().mockResolvedValue(undefined),
+    saveOpenAiSettings: vi
+      .fn<AppApi["saveOpenAiSettings"]>()
+      .mockImplementation(async (model, mode) => [model ?? "gpt-6-luna", mode ?? "api"]),
     openAiModels: vi.fn<AppApi["openAiModels"]>().mockResolvedValue([]),
     connectChatGpt: vi.fn<AppApi["connectChatGpt"]>().mockResolvedValue(undefined),
     selectChatGptProfile: vi.fn<AppApi["selectChatGptProfile"]>().mockResolvedValue(undefined),
@@ -4002,8 +4004,9 @@ describe("OpenAI image search settings", () => {
       let savedModel = "gpt-6-luna";
       let savedMode: "api" | "chatgpt" = "api";
       api.saveOpenAiSettings.mockImplementation(async (model, mode) => {
-        savedModel = model;
-        savedMode = mode;
+        savedModel = model ?? savedModel;
+        savedMode = mode ?? savedMode;
+        return [savedModel, savedMode];
       });
       api.searchSettings.mockImplementation(async () => ({
         ...openAiSettings,
@@ -4015,9 +4018,8 @@ describe("OpenAI image search settings", () => {
       }));
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      controller.state.drafts.openaiModel = " unlisted-image-model ";
-      controller.state.openaiAuthMode = authMode;
-      await controller.saveOpenAiSettings();
+      controller.editSearchSetting("model", " unlisted-image-model ");
+      await controller.changeOpenAiAuthMode(authMode);
       expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(
         "unlisted-image-model",
         authMode,
@@ -4048,8 +4050,9 @@ describe("OpenAI image search settings", () => {
       expect(controller.state.openaiModels).toEqual(["listed-model"]);
       expect(controller.state.drafts.openaiModel).toBe(model);
       expect(controller.state.error).toContain("直接入力して保存できます");
-      await controller.saveOpenAiSettings();
-      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(model, "api");
+      controller.editSearchSetting("model", model);
+      await controller.flushSettings();
+      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(model, null);
       expect(controller.state.error).toBe("");
       expect(api.searchSettings).not.toHaveBeenCalled();
     },
@@ -4059,15 +4062,14 @@ describe("OpenAI image search settings", () => {
     const api = backend();
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    controller.state.drafts.openaiModel = "unlisted-model";
-    controller.state.openaiAuthMode = "chatgpt";
+    controller.editSearchSetting("model", "unlisted-model");
     api.saveOpenAiSettings.mockRejectedValueOnce(new Error("settings write failed"));
-    await controller.saveOpenAiSettings();
+    await controller.changeOpenAiAuthMode("chatgpt");
     expect(controller.state.settings).toBeNull();
     expect(controller.state.drafts.openaiModel).toBe("unlisted-model");
     expect(controller.state.openaiAuthMode).toBe("chatgpt");
     expect(controller.state.settingErrors.model).toContain("設定を保存できませんでした");
-    await controller.saveOpenAiSettings();
+    await controller.changeOpenAiAuthMode("chatgpt");
     expect(controller.state.settings?.openaiModel).toBe("unlisted-model");
     expect(api.saveOpenAiSettings).toHaveBeenCalledTimes(2);
   });
@@ -4310,7 +4312,7 @@ describe("ChatGPT status transitions", () => {
     controller.state.openaiAuthMode = "chatgpt";
     await controller.refreshOpenAiModels();
     expect(api.openAiModels).not.toHaveBeenCalled();
-    await controller.saveOpenAiSettings();
+    await controller.changeOpenAiAuthMode("chatgpt");
     expect(controller.state.openaiModels).toEqual([]);
     await controller.refreshOpenAiModels();
     expect(api.openAiModels).toHaveBeenCalledOnce();
@@ -5036,6 +5038,90 @@ describe("search verification across concurrent changes", () => {
     await controller.saveKey("brave", true);
     expect(controller.availableBulkProviders()).toEqual([]);
     expect(controller.state.settings?.ollamaConfigured).toBe(true);
+  });
+
+  it("holds close from the first keystroke through the last queued write", async () => {
+    const api = backend();
+    const status = vi.fn();
+    const controller = new AppController(api, vi.fn(), status);
+    await controller.navigate("settings");
+    let finish!: () => void;
+    api.setApiKey.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    controller.editSearchSetting("brave", "first");
+    expect(status.mock.calls).toEqual([["pending"]]);
+    const writing = controller.flushSettings();
+    controller.editSearchSetting("ollama", "last");
+    finish();
+    await writing;
+    expect(status.mock.calls).toEqual([["pending"]]);
+    await controller.flushSettings();
+    expect(status.mock.calls).toEqual([["pending"], ["saved"]]);
+    api.setApiKey.mockRejectedValueOnce(new Error("access denied"));
+    controller.editSearchSetting("ollama", "replacement");
+    await controller.flushSettings();
+    expect(status).toHaveBeenLastCalledWith("failed");
+  });
+
+  it("keeps the stored mode or model on the first edit before loading settings", async () => {
+    const { api, controller } = setup();
+    await controller.navigate("settings");
+    api.saveOpenAiSettings.mockResolvedValueOnce(["replacement", "chatgpt"]);
+    controller.editSearchSetting("model", "replacement");
+    await controller.flushSettings();
+    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("replacement", null);
+    expect(controller.state.openaiAuthMode).toBe("chatgpt");
+    const restarted = new AppController(api, vi.fn());
+    await restarted.navigate("settings");
+    api.saveOpenAiSettings.mockResolvedValueOnce(["stored", "chatgpt"]);
+    await restarted.changeOpenAiAuthMode("chatgpt");
+    expect(api.saveOpenAiSettings).toHaveBeenLastCalledWith(null, "chatgpt");
+    expect(restarted.state.drafts.openaiModel).toBe("stored");
+    expect(api.searchSettings).not.toHaveBeenCalled();
+  });
+
+  it("prevents stale reads during a test and handles unrelated search rejection independently", async () => {
+    const { api, controller } = setup();
+    await controller.initialize();
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
+    let finish!: () => void;
+    api.testSearchConnection.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const testing = controller.testSearchConnection("ollama");
+    await controller.checkSearchSettings();
+    expect(api.searchSettings).toHaveBeenCalledOnce();
+    await controller.navigate("items");
+    await controller.openModal({ kind: "image", itemId: 11 });
+    api.searchImages.mockImplementationOnce(async () => {
+      finish();
+      await testing;
+      throw new SearchConnectionError("authorization rejected");
+    });
+    await controller.searchImages();
+    expect(api.searchImages).toHaveBeenCalledOnce();
+    expect(controller.availableBulkProviders()).toEqual(["ollama", "openai"]);
+  });
+
+  it("revokes only OpenAI on catalog auth rejection and keeps it on network failure", async () => {
+    const { api, controller } = setup();
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
+    api.openAiModels
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new SearchConnectionError("auth"));
+    await controller.refreshOpenAiModels();
+    expect(controller.availableBulkProviders()).toContain("openai");
+    await controller.refreshOpenAiModels();
+    expect(controller.availableBulkProviders()).toEqual(["brave", "ollama"]);
   });
 
   it("never tests the old key after a rejected autosave or leaks its diagnostic", async () => {

@@ -198,6 +198,57 @@ fn expected(profile: Option<&str>) -> Option<ExpectedOpenAi> {
 }
 
 #[tokio::test]
+async fn optional_catalog_revokes_only_the_rejected_openai_verification() {
+    let (_dir, images, _) = service(Ok(EMPTY.to_vec()), vec![]);
+    verified_test_key(&images, Brave).await;
+    images.set_api_key(Openai, "fixture".into()).await.unwrap();
+    images
+        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Api))
+        .await
+        .unwrap();
+    let store = images.credentials.as_ref();
+    let verify = || {
+        let (probe, _) = Probe::begin(store, Openai, expected(None)).unwrap();
+        probe.finish(store, Ok(())).unwrap();
+    };
+    verify();
+    for error in [
+        "OpenAIへの通信がタイムアウトしました。再試行してください。",
+        "OpenAIのリクエスト上限に達しました。時間をおいて再試行してください。 (HTTP 429)",
+        "OpenAIのモデル「chosen」で画像検索を利用できません。モデルへのアクセス権を確認するか、別のモデルを指定してください。 (HTTP 403)",
+        "ChatGPTプランの利用が権限・ポリシーまたは提供地域の制限で許可されませんでした。選択したアカウント・ワークスペースとアプリの利用許可を確認してください。 (HTTP 403)",
+    ] {
+        let result = images
+            .openai_models_with(async |_| Err(error.to_owned()))
+            .await;
+        assert_eq!(result.unwrap_err(), error);
+        assert_eq!(verified(&images).await, [Brave, Openai]);
+    }
+    let denied =
+        "OpenAIのAPIキーを認証できませんでした。APIキーを確認して保存し直してください。 (HTTP 401)";
+    let late = images
+        .openai_models_with(async |_| {
+            verify();
+            Err(denied.to_owned())
+        })
+        .await;
+    assert_eq!(late.unwrap_err(), denied);
+    assert_eq!(verified(&images).await, [Brave, Openai]);
+    let current = images
+        .openai_models_with(async |_| Err(denied.to_owned()))
+        .await;
+    assert_eq!(current.unwrap_err(), denied);
+    assert_eq!(verified(&images).await, [Brave]);
+    assert!(images.settings().await.unwrap().openai_configured);
+    assert!(
+        store
+            .get(CredentialKind::SearchVerification(Openai))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn openai_test_uses_selected_billing_method_model_and_profile() {
     struct OpenAiOnly;
     impl ImageTransport for OpenAiOnly {
@@ -235,7 +286,7 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
         .await
         .unwrap();
     images
-        .save_openai_settings("chosen".into(), OpenAiAuthMode::Api)
+        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Api))
         .await
         .unwrap();
     assert!(images.test_connection(Openai, None).await.is_err());
@@ -251,7 +302,7 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
         .unwrap();
     assert_eq!(verified(&images).await, [Openai]);
     images
-        .save_openai_settings("different".into(), OpenAiAuthMode::Api)
+        .save_openai_settings(Some("different".into()), Some(OpenAiAuthMode::Api))
         .await
         .unwrap();
     assert!(
@@ -262,7 +313,7 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
     );
     assert!(verified(&images).await.is_empty());
     images
-        .save_openai_settings("chosen".into(), OpenAiAuthMode::Api)
+        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Api))
         .await
         .unwrap();
     assert!(verified(&images).await.is_empty());
@@ -271,7 +322,7 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
         .await
         .unwrap();
     images
-        .save_openai_settings("chosen".into(), OpenAiAuthMode::Chatgpt)
+        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Chatgpt))
         .await
         .unwrap();
     assert!(
@@ -320,4 +371,30 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
     images.chatgpt().disconnect().await.unwrap();
     assert!(verified(&images).await.is_empty());
     assert!(images.auto_import(Openai, "item".into()).await.is_err());
+}
+
+#[tokio::test]
+async fn a_partial_openai_edit_keeps_the_other_stored_field() {
+    let (_dir, images, _) = service(Ok(EMPTY.to_vec()), vec![]);
+    images
+        .save_openai_settings(Some("old".into()), Some(OpenAiAuthMode::Chatgpt))
+        .await
+        .unwrap();
+    assert_eq!(
+        images
+            .save_openai_settings(Some("new".into()), None)
+            .await
+            .unwrap(),
+        ("new".to_owned(), OpenAiAuthMode::Chatgpt)
+    );
+    assert_eq!(
+        images
+            .save_openai_settings(None, Some(OpenAiAuthMode::Api))
+            .await
+            .unwrap(),
+        ("new".to_owned(), OpenAiAuthMode::Api)
+    );
+    let current = images.settings().await.unwrap();
+    assert_eq!(current.openai_model, "new");
+    assert_eq!(current.openai_auth_mode, OpenAiAuthMode::Api);
 }

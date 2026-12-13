@@ -241,6 +241,8 @@ export class AppController {
     },
   };
 
+  private readonly connectionRevisions = new Map<SearchProvider, symbol>();
+  private readonly openAiEdits = new Set<"model" | "mode">();
   private readonly tests = new Map<SearchProvider, symbol>();
   private readonly writes = new SettingWrites(
     (field) => (field === "model" ? this.writeOpenAiSettings() : this.writeKey(field)),
@@ -251,6 +253,8 @@ export class AppController {
           error,
           "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。",
         );
+      if (!this.state.pendingSettings.size)
+        this.writeStatus?.(Object.keys(this.state.settingErrors).length ? "failed" : "saved");
       this.changed();
     },
   );
@@ -268,6 +272,7 @@ export class AppController {
   constructor(
     private readonly api: AppApi,
     private readonly changed: () => void,
+    private readonly writeStatus?: (status: "pending" | "saved" | "failed") => void,
   ) {}
 
   private async perform(action: () => Promise<void>): Promise<void> {
@@ -386,6 +391,7 @@ export class AppController {
   }
 
   async checkSearchSettings(): Promise<void> {
+    if (this.tests.size) return;
     const modal = this.state.modal;
     if (modal?.kind === "image" || modal?.kind === "bulk-image") await this.loadSettings("image");
     else if (this.state.view === "settings" && !modal) await this.loadSettings("settings");
@@ -1172,11 +1178,14 @@ export class AppController {
   }
 
   private async runSearch<T>(provider: SearchProvider, action: () => Promise<T>): Promise<T> {
-    const settings = this.state.settings;
+    const revision = this.connectionRevisions.get(provider);
     try {
       return await action();
     } catch (error) {
-      if (error instanceof SearchConnectionError && settings === this.state.settings) {
+      if (
+        error instanceof SearchConnectionError &&
+        revision === this.connectionRevisions.get(provider)
+      ) {
         this.invalidateConnection(provider);
         this.changed();
       }
@@ -1264,6 +1273,7 @@ export class AppController {
   }
 
   private invalidateConnection(provider: SearchProvider): void {
+    this.connectionRevisions.set(provider, Symbol());
     this.tests.delete(provider);
     this.state.testingProviders = [...this.tests.keys()];
     delete this.state.connectionErrors[provider];
@@ -1278,6 +1288,7 @@ export class AppController {
 
   private queueSetting(field: Setting, immediate: boolean): Promise<void> {
     this.invalidateConnection(field === "model" ? "openai" : field);
+    if (!this.state.pendingSettings.size) this.writeStatus?.("pending");
     this.state.pendingSettings.add(field);
     delete this.state.settingErrors[field];
     this.state.notice = "";
@@ -1289,8 +1300,10 @@ export class AppController {
 
   editSearchSetting(field: Setting, value: string): void {
     if (this.state.view !== "settings" || this.state.modal || this.state.busy) return;
-    if (field === "model") this.state.drafts.openaiModel = value;
-    else this.state.drafts[`${field}Key` as const] = value;
+    if (field === "model") {
+      this.openAiEdits.add("model");
+      this.state.drafts.openaiModel = value;
+    } else this.state.drafts[`${field}Key` as const] = value;
     void this.queueSetting(field, false);
   }
 
@@ -1327,17 +1340,24 @@ export class AppController {
     };
   }
 
-  async saveOpenAiSettings(): Promise<void> {
-    if (this.state.view !== "settings" || this.state.modal) return;
+  async changeOpenAiAuthMode(mode: OpenAiAuthMode): Promise<void> {
+    if (this.state.view !== "settings" || this.state.modal || this.state.busy) return;
+    this.openAiEdits.add("mode");
+    this.state.openaiAuthMode = mode;
     await this.queueSetting("model", true);
   }
 
   private async writeOpenAiSettings(): Promise<() => void> {
-    const model = this.state.drafts.openaiModel.trim();
-    const authMode = this.state.openaiAuthMode;
-    if (!model) throw new Error("OpenAIのモデルIDを入力してください。");
-    await this.api.saveOpenAiSettings(model, authMode);
+    const draft = this.state.drafts.openaiModel.trim();
+    if (!draft) throw new Error("OpenAIのモデルIDを入力してください。");
+    // Defaults on the unopened form must not overwrite the other saved field.
+    const [model, authMode] = await this.api.saveOpenAiSettings(
+      this.openAiEdits.has("model") ? draft : null,
+      this.openAiEdits.has("mode") ? this.state.openaiAuthMode : null,
+    );
     return () => {
+      this.openAiEdits.clear();
+      this.state.openaiAuthMode = authMode;
       const settings = { ...initialSearchSettings(), ...this.state.settings };
       if (settings.openaiAuthMode !== authMode) {
         this.state.openaiModels = [];
@@ -1437,14 +1457,16 @@ export class AppController {
   }
 
   async refreshOpenAiModels(): Promise<void> {
-    if (this.state.view !== "settings" || this.state.modal) return;
+    if (this.state.view !== "settings" || this.state.modal || this.tests.has("openai")) return;
     if (this.state.settings && this.state.openaiAuthMode !== this.state.settings.openaiAuthMode)
       return;
     await this.performRead(
       "settings",
       async () => {
         try {
-          return await this.readSettings(() => this.api.openAiModels());
+          return await this.readSettings(() =>
+            this.runSearch("openai", () => this.api.openAiModels()),
+          );
         } catch (error) {
           throw new Error(
             t("モデル一覧を取得できませんでした: {error} モデルIDは直接入力して保存できます。", {

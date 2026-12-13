@@ -113,7 +113,10 @@ export type AppApi = {
     expectedOpenai: { model: string; authMode: OpenAiAuthMode; profileId: string | null } | null,
   ) => Promise<void>;
   setApiKey: (provider: SearchProvider, key: string) => Promise<void>;
-  saveOpenAiSettings: (model: string, authMode: OpenAiAuthMode) => Promise<void>;
+  saveOpenAiSettings: (
+    model: string | null,
+    authMode: OpenAiAuthMode | null,
+  ) => Promise<[string, OpenAiAuthMode]>;
   openAiModels: () => Promise<string[]>;
   connectChatGpt: (newAccount: boolean) => Promise<void>;
   selectChatGptProfile: (profileId: string) => Promise<void>;

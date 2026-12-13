@@ -1,4 +1,4 @@
-import { convertFileSrc, isTauri } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { api } from "./lib/api.js";
 import {
   getLanguagePreference,
@@ -34,7 +34,9 @@ export function mountApp(
 ): AppController {
   initializeLanguage();
   root.tabIndex = -1;
-  const controller = new AppController(backend, render);
+  const controller = new AppController(backend, render, (status) => {
+    if (isTauri()) void invoke("settings_write_status", { status });
+  });
   type ButtonFocus = {
     key: string;
     listId: number | null;
@@ -289,8 +291,7 @@ export function mountApp(
       if (controller.state.busy) return;
       if (target.value !== "api" && target.value !== "chatgpt") return;
       if (target.value === controller.state.openaiAuthMode) return;
-      controller.state.openaiAuthMode = target.value;
-      void controller.saveOpenAiSettings();
+      void controller.changeOpenAiAuthMode(target.value);
     } else if (target instanceof HTMLSelectElement && target.id === "chatgpt-profile") {
       void controller.selectChatGptProfile(target.value);
     } else if (target instanceof HTMLInputElement && target.dataset.tagId) {

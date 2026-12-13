@@ -101,7 +101,9 @@ function setup(
     searchSettings: vi.fn<AppApi["searchSettings"]>().mockResolvedValue(settings),
     testSearchConnection: vi.fn<AppApi["testSearchConnection"]>().mockResolvedValue(undefined),
     setApiKey: vi.fn<AppApi["setApiKey"]>().mockResolvedValue(undefined),
-    saveOpenAiSettings: vi.fn<AppApi["saveOpenAiSettings"]>().mockResolvedValue(undefined),
+    saveOpenAiSettings: vi
+      .fn<AppApi["saveOpenAiSettings"]>()
+      .mockImplementation(async (model, mode) => [model ?? "gpt-6-luna", mode ?? "api"]),
     openAiModels: vi.fn<AppApi["openAiModels"]>().mockResolvedValue([]),
     connectChatGpt: vi.fn<AppApi["connectChatGpt"]>().mockResolvedValue(undefined),
     selectChatGptProfile: vi.fn<AppApi["selectChatGptProfile"]>().mockResolvedValue(undefined),
@@ -3524,7 +3526,10 @@ describe("OpenAI search interactions", () => {
           "Continue with ChatGPT",
         );
       await controller.flushSettings();
-      expect(api.saveOpenAiSettings).toHaveBeenLastCalledWith("unlisted-model", mode);
+      expect(api.saveOpenAiSettings).toHaveBeenLastCalledWith(
+        "unlisted-model",
+        mode === "api" ? null : mode,
+      );
       expect(api.setApiKey).not.toHaveBeenCalled();
       expect(api.connectChatGpt).not.toHaveBeenCalled();
       expect(api.searchSettings).not.toHaveBeenCalled();
@@ -3557,7 +3562,7 @@ describe("OpenAI search interactions", () => {
       expect(root.textContent).toContain("画像検索への対応を保証しません");
       expect(root.querySelector<HTMLInputElement>("#openaiModel")?.disabled).toBe(false);
       await controller.flushSettings();
-      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(model, "api");
+      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(model, null);
       expect(controller.state.error).toContain("一覧への接続に失敗しました");
     },
   );
@@ -3676,7 +3681,7 @@ describe("OpenAI search interactions", () => {
       ["openai", "りんご"],
       ["openai", "りんご"],
     ]);
-    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("replacement-model", "api");
+    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("replacement-model", null);
     expect(api.setRemoteImage).not.toHaveBeenCalled();
   });
 
@@ -3750,6 +3755,7 @@ describe("saved ChatGPT account interactions", () => {
   it("distinguishes same-email profiles with stable IDs and switches without opening authentication or overwriting a draft", async () => {
     const { root, controller, api } = setup();
     const saved = profileSettings();
+    api.saveOpenAiSettings.mockResolvedValueOnce(["unsaved-manual-model", "chatgpt"]);
     api.searchSettings.mockResolvedValueOnce(saved).mockResolvedValueOnce({
       ...saved,
       chatgptActiveProfile: "issued-client-b",
@@ -3782,10 +3788,7 @@ describe("saved ChatGPT account interactions", () => {
     expect(api.selectChatGptProfile).toHaveBeenCalledExactlyOnceWith("issued-client-b");
     expect(api.connectChatGpt).not.toHaveBeenCalled();
     expect(api.openAiModels).not.toHaveBeenCalled();
-    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(
-      "unsaved-manual-model",
-      "chatgpt",
-    );
+    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("unsaved-manual-model", null);
     expect(root.textContent).toContain("Using ChatGPT plan");
   });
 

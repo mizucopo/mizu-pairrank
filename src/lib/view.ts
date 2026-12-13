@@ -22,7 +22,7 @@ const providerNames: Record<SearchProvider, string> = {
 };
 
 function loadSettingsButton(s: AppState): string {
-  return `<button type="button" class="text-button" data-action="check-search-settings" aria-describedby="credential-notice"${disabled(s)}>${t("保存済みの設定を読み込む")}</button>`;
+  return `<button type="button" class="text-button" data-action="check-search-settings" aria-describedby="credential-notice"${s.busy || s.testingProviders.length ? " disabled" : ""}>${t("保存済みの設定を読み込む")}</button>`;
 }
 function credentialAccess(s: AppState, showButton = false): string {
   const inaccessible = (Object.keys(s.settings?.errors ?? {}) as SearchProvider[])
@@ -234,7 +234,10 @@ function apiKeyField(s: AppState, provider: SearchProvider): string {
 
 function openAiSettings(s: AppState): string {
   const chatgpt = s.openaiAuthMode === "chatgpt";
-  const disableRefresh = s.busy || (s.settings?.openaiAuthMode ?? "api") !== s.openaiAuthMode;
+  const disableRefresh =
+    s.busy ||
+    s.testingProviders.includes("openai") ||
+    (s.settings?.openaiAuthMode ?? "api") !== s.openaiAuthMode;
   const modelError = s.settingErrors.model;
   return `<article class="settings-card" data-provider="openai" aria-labelledby="openai-heading">
     <h3 id="openai-heading">OpenAI Image Search</h3>
@@ -371,7 +374,7 @@ function modalView(s: AppState): string {
           : t("資格情報ストアから読み取れませんでした。");
     const needsCheck = providers.length === 0 && (!s.settings || readError !== undefined);
     const searchAction = needsCheck
-      ? `<button type="button" data-action="check-search-settings" data-focus="image-search-action" aria-describedby="image-search-status"${disabled(s)}>${t("設定を読み込む")}</button>`
+      ? `<button type="button" data-action="check-search-settings" data-focus="image-search-action" aria-describedby="image-search-status"${s.busy || s.testingProviders.length ? " disabled" : ""}>${t("設定を読み込む")}</button>`
       : `<button type="submit" data-focus="image-search-action"${disabled(s)}${!configured ? ' disabled aria-describedby="image-search-status"' : ""}>${t("検索")}</button>`;
     const settingsMessage = providers.length
       ? t("疎通テストに成功した検索元を選択してください。")

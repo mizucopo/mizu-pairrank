@@ -41,6 +41,24 @@ fn valid_search_query(query: &str) -> bool {
     !query.is_empty() && query.chars().count() <= 400 && query.split_whitespace().count() <= 50
 }
 
+// The optional catalog may be forbidden even when image search is available.
+// Only authentication rejection or missing credentials invalidate both.
+pub(crate) fn is_catalog_auth_error(message: &str) -> bool {
+    [
+        "OpenAIのAPIキーを認証できませんでした。",
+        "OpenAIのAPIキーを設定してください。",
+        "先にChatGPTに接続してください。",
+        "ChatGPTの接続を認証できませんでした。",
+        "ChatGPTの接続が失効しました。",
+        "ChatGPTのクライアント登録が無効です。",
+        "ChatGPTの接続を更新できません。",
+        "ChatGPTプランの使用が有効になっていません。",
+        "ChatGPTプランの使用許可がなくなりました。",
+    ]
+    .iter()
+    .any(|prefix| message.starts_with(prefix))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SearchProvider {
@@ -861,6 +879,14 @@ impl ImageService {
     }
 
     pub(crate) async fn openai_models(&self) -> Result<Vec<String>, String> {
+        self.openai_models_with(async |client| client.models().await)
+            .await
+    }
+
+    async fn openai_models_with(
+        &self,
+        request: impl AsyncFnOnce(OpenAiClient) -> Result<Vec<String>, String>,
+    ) -> Result<Vec<String>, String> {
         let permit = self
             .settings_slots
             .clone()
@@ -869,9 +895,31 @@ impl ImageService {
                 "検索設定またはモデル一覧の取得が実行中です。少し待ってから再試行してください。"
                     .to_owned()
             })?;
-        OpenAiClient::new_with_capacity(self.credentials.clone(), Arc::new(permit))
-            .models()
-            .await
+        let credentials = self.credentials.clone();
+        let provider = SearchProvider::Openai;
+        // Model discovery is also available before testing. Capture only the
+        // current success so a delayed failure cannot revoke a newer check.
+        let (permit, marker) = tokio::task::spawn_blocking(move || {
+            let marker = Connection::verified(credentials.as_ref(), provider)
+                .ok()
+                .map(|(_, marker)| marker);
+            (Arc::new(permit), marker)
+        })
+        .await
+        .map_err(|_| "検索設定を取得できませんでした。".to_owned())?;
+        let client = OpenAiClient::new_with_capacity(self.credentials.clone(), permit.clone());
+        let result = request(client).await;
+        if let (Err(error), Some(marker)) = (&result, marker)
+            && is_catalog_auth_error(error)
+        {
+            let credentials = self.credentials.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                verification::reject(credentials.as_ref(), provider, &marker)
+            })
+            .await;
+        }
+        result
     }
 
     pub(crate) fn chatgpt(&self) -> crate::chatgpt::ChatGptClient {
@@ -880,9 +928,9 @@ impl ImageService {
 
     pub(crate) async fn save_openai_settings(
         &self,
-        model: String,
-        auth_mode: OpenAiAuthMode,
-    ) -> Result<(), String> {
+        model: Option<String>,
+        auth_mode: Option<OpenAiAuthMode>,
+    ) -> Result<(String, OpenAiAuthMode), String> {
         let permit = self
             .key_write_slots
             .clone()
@@ -894,12 +942,18 @@ impl ImageService {
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let _guard = credentials.lock_search(SearchProvider::Openai)?;
-            if !crate::openai::read_settings(credentials.as_ref())
-                .is_ok_and(|prior| prior.model == model && prior.auth_mode == auth_mode)
-            {
+            let prior = crate::openai::read_settings(credentials.as_ref());
+            let (model, auth_mode) = match (model, auth_mode) {
+                (Some(model), Some(mode)) => (model, mode),
+                (Some(model), None) => (model, prior.as_ref().map_err(Clone::clone)?.auth_mode),
+                (None, Some(mode)) => (prior.as_ref().map_err(Clone::clone)?.model.clone(), mode),
+                (None, None) => return Err("OpenAIの検索設定を保存できませんでした。".to_owned()),
+            };
+            if !prior.is_ok_and(|prior| prior.model == model && prior.auth_mode == auth_mode) {
                 verification::invalidate(credentials.as_ref(), SearchProvider::Openai, None)?;
             }
-            crate::openai::write_settings(credentials.as_ref(), model, auth_mode)
+            crate::openai::write_settings(credentials.as_ref(), model.clone(), auth_mode)?;
+            Ok((model, auth_mode))
         })
         .await
         .map_err(|_| "OpenAIの検索設定を保存できませんでした。".to_owned())?
@@ -3948,7 +4002,7 @@ mod tests {
     async fn openai_settings_survive_a_new_service_and_failed_model_discovery() {
         let (_directory, service, transport) = service(Ok(Vec::new()), vec![]);
         service
-            .save_openai_settings("unlisted-model".into(), OpenAiAuthMode::Api)
+            .save_openai_settings(Some("unlisted-model".into()), Some(OpenAiAuthMode::Api))
             .await
             .unwrap();
         assert!(service.openai_models().await.is_err());
@@ -3962,7 +4016,7 @@ mod tests {
         assert!(transport.searches.lock().unwrap().is_empty());
         assert!(
             restarted
-                .save_openai_settings(" ".into(), OpenAiAuthMode::Chatgpt)
+                .save_openai_settings(Some(" ".into()), Some(OpenAiAuthMode::Chatgpt))
                 .await
                 .is_err()
         );
@@ -4000,7 +4054,7 @@ mod tests {
             .await
             .unwrap();
         service
-            .save_openai_settings("saved-model".into(), OpenAiAuthMode::Chatgpt)
+            .save_openai_settings(Some("saved-model".into()), Some(OpenAiAuthMode::Chatgpt))
             .await
             .unwrap();
         assert!(

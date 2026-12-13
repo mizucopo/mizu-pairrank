@@ -75,8 +75,10 @@ it("distinguishes lost authorization from a transient search failure", async () 
   const transport = vi
     .fn()
     .mockRejectedValueOnce({ message: "access denied", connectionInvalid: true })
-    .mockRejectedValueOnce({ message: "offline", connectionInvalid: false });
+    .mockRejectedValueOnce({ message: "offline", connectionInvalid: false })
+    .mockRejectedValueOnce({ message: "unauthorized", connectionInvalid: true });
   vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: transport } });
   await expect(api.searchImages("brave", "query")).rejects.toBeInstanceOf(SearchConnectionError);
   await expect(api.autoRegisterImage(1, 2, "ollama")).rejects.toThrow("offline");
+  await expect(api.openAiModels()).rejects.toBeInstanceOf(SearchConnectionError);
 });

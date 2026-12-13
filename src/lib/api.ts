@@ -63,7 +63,7 @@ export const api: AppApi = {
     invoke("test_search_connection", { provider, expectedOpenai }),
   setApiKey: (provider, key) => invoke("set_api_key", { provider, key }),
   saveOpenAiSettings: (model, authMode) => invoke("save_openai_settings", { model, authMode }),
-  openAiModels: () => invoke("openai_models"),
+  openAiModels: () => invokeSearch("openai_models", {}),
   connectChatGpt: (newAccount) => invoke("connect_chatgpt", { newAccount }),
   selectChatGptProfile: (profileId) => invoke("select_chatgpt_profile", { profileId }),
   disconnectChatGpt: () => invoke("disconnect_chatgpt"),
