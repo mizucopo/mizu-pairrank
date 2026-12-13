@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AppController } from "../../src/lib/controller.js";
 import { setLanguagePreference } from "../../src/lib/i18n.js";
-import { reportHtml, reportPdf } from "../../src/lib/report.js";
+import { reportHtml, reportMarkdown, reportPdf } from "../../src/lib/report.js";
 import type { Report } from "../../src/lib/report.js";
 import { renderApp } from "../../src/lib/view.js";
 import type { AppApi, Item } from "../../src/lib/types.js";
@@ -15,7 +15,18 @@ const report: Report = {
   matchingCount: 1,
   view: "ranking",
   selectedTagNames: ["果物 {count} <b>"],
-  entries: [{ name: "りんご", rank: 1, image: null, mu: 25, sigma: 2, comparisonCount: 3 }],
+  entries: [
+    {
+      name: "りんご",
+      rank: 1,
+      tier: "C",
+      tagNames: ["果物", "赤色"],
+      image: null,
+      mu: 25,
+      sigma: 2,
+      comparisonCount: 3,
+    },
+  ],
   tiers: [{ label: "C", entries: [] }],
 };
 
@@ -25,6 +36,16 @@ afterEach(() => {
 });
 
 describe("localized messages and reports", () => {
+  it("localizes Markdown labels and keeps names and tags in their original language", () => {
+    setLanguagePreference("en");
+    const markdown = reportMarkdown({ ...report, selectedTagNames: ["果物", "赤色"] });
+    expect(markdown).toContain("Filter: 果物, 赤色 (match all)");
+    expect(markdown).toContain("## Ranking\n\n- Rank 1: りんご (Tier C, tags: 果物, 赤色)");
+    expect(reportMarkdown({ ...report, selectedTagNames: ["None", "red, blue"] })).toContain(
+      'Filter: "None", "red\\, blue" (match all)',
+    );
+  });
+
   it("translates report labels while preserving and escaping user text", () => {
     setLanguagePreference("en");
     const html = reportHtml(report);

@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-const PRODUCTION: &str = "dev.mizu.pairrank";
+const PRODUCTION: &str = "dev.mizu.mizu-pairrank";
 // Windows' per-purpose IDs are current. Use an unrelated synthetic legacy item.
 const UNUSED_WINDOWS_ACCOUNT: &str = "unused-old-aggregate";
 type ItemId = (String, String);
@@ -162,14 +162,15 @@ impl CredentialHarness {
 
     fn instance(
         directory: &tempfile::TempDir,
-        service: &str,
+        service: &'static str,
         windows: bool,
         state: Arc<Mutex<Keyring>>,
     ) -> SystemCredentials {
         let app_data = Arc::new(PreparedAppData::open(directory.path().to_owned()).unwrap());
         let mut vault = SystemVault::new(service);
         vault.windows = windows;
-        vault.open = Arc::new(move |service, account| {
+        vault.open = Arc::new(move |requested_service, account| {
+            assert_eq!(requested_service, service);
             let mut keyring = state.lock().unwrap();
             let legacy = if windows {
                 account == UNUSED_WINDOWS_ACCOUNT
@@ -211,7 +212,7 @@ impl CredentialHarness {
     pub fn select_scope(&mut self, scope: &str) {
         self.service = match scope {
             "production" => PRODUCTION,
-            "development" => "dev.mizu.pairrank.dev",
+            "development" => "dev.mizu.mizu-pairrank.dev",
             "other-app" => "dev.mizu.other-app",
             _ => panic!("unknown scope"),
         };
@@ -312,19 +313,55 @@ impl CredentialHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use CredentialKind::{ApiKey, ChatGptHost, ChatGptSession, OpenAiSettings};
+    use CredentialKind::{ApiKey, ChatGptHost, ChatGptSession, OpenAiSettings, SearchVerification};
 
-    #[test]
-    fn all_purposes_restore_in_one_scope_and_only_current_items_disappear() {
-        let session = "s".repeat(128 * 1024);
-        let values = [
+    fn credentials(session: &str) -> [(CredentialKind, &str); 9] {
+        [
             (ApiKey(SearchProvider::Brave), "brave"),
             (ApiKey(SearchProvider::Ollama), "ollama"),
             (ApiKey(SearchProvider::Openai), "openai"),
             (OpenAiSettings, "model-settings"),
             (ChatGptHost, "host"),
-            (ChatGptSession, session.as_str()),
-        ];
+            (ChatGptSession, session),
+            (SearchVerification(SearchProvider::Brave), "brave-check"),
+            (SearchVerification(SearchProvider::Ollama), "ollama-check"),
+            (SearchVerification(SearchProvider::Openai), "openai-check"),
+        ]
+    }
+
+    #[test]
+    fn changing_identifier_keeps_previous_credentials_and_checks_separate() {
+        assert_eq!(crate::configured_identifier(), PRODUCTION);
+        for windows in [false, true] {
+            let mut store = CredentialHarness::new(windows);
+            let previous = CredentialHarness::instance(
+                &store.directory,
+                crate::PREVIOUS_IDENTIFIER,
+                windows,
+                store.state.clone(),
+            );
+            let session = "s".repeat(128 * 1024);
+            for (kind, value) in credentials(&session) {
+                previous.set(kind, value).unwrap();
+            }
+            let before = store.state.lock().unwrap().items.clone();
+            for (kind, _) in credentials(&session) {
+                assert!(store.credentials.get(kind).unwrap().is_none());
+                store.credentials.set(kind, "new").unwrap();
+            }
+            store.restart();
+            for (kind, _) in credentials(&session) {
+                assert_eq!(store.credentials.get(kind).unwrap().as_deref(), Some("new"));
+                store.credentials.set(kind, "").unwrap();
+            }
+            assert!(store.state.lock().unwrap().items == before);
+        }
+    }
+
+    #[test]
+    fn all_purposes_restore_in_one_scope_and_only_current_items_disappear() {
+        let session = "s".repeat(128 * 1024);
+        let values = credentials(&session);
         for windows in [false, true] {
             let mut store =
                 CredentialHarness::new_with_legacy_only(windows, "provider-a", "old-key");
@@ -332,8 +369,8 @@ mod tests {
                 assert!(store.credentials.get(kind).unwrap().is_none());
                 store.credentials.set(kind, value).unwrap();
             }
-            // Five normal passwords, one manifest and 52 raw parts on Windows.
-            let current = if windows { 5 + 1 + 52 } else { 1 };
+            // Eight normal passwords, one manifest and 52 raw parts on Windows.
+            let current = if windows { 8 + 1 + 52 } else { 1 };
             assert_eq!(store.item_count(), current + 1);
             {
                 let state = store.state.lock().unwrap();

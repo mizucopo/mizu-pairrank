@@ -16,6 +16,7 @@ pub(crate) use system_vault::SystemVault;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum CredentialKind {
     ApiKey(SearchProvider),
+    SearchVerification(SearchProvider),
     OpenAiSettings,
     ChatGptHost,
     ChatGptSession,
@@ -27,6 +28,9 @@ pub(crate) trait CredentialStore: Send + Sync {
     fn set(&self, kind: CredentialKind, key: &str) -> Result<(), String>;
     // In-memory test stores need no process lock. The production store always supplies one.
     fn lock_session(&self) -> Result<CredentialSessionLock, String> {
+        Ok(CredentialSessionLock { files: Vec::new() })
+    }
+    fn lock_search(&self, _provider: SearchProvider) -> Result<CredentialSessionLock, String> {
         Ok(CredentialSessionLock { files: Vec::new() })
     }
 }
@@ -76,7 +80,7 @@ impl SystemCredentials {
         }
         #[cfg(not(unix))]
         {
-            Self::new(app_data, SystemVault::new("dev.mizu.pairrank.test"))
+            Self::new(app_data, SystemVault::new(crate::TEST_IDENTIFIER))
         }
     }
 
@@ -90,7 +94,7 @@ impl SystemCredentials {
         Self {
             app_data,
             shared_lock_data: Arc::new(shared_lock_data),
-            vault: SystemVault::new("dev.mizu.pairrank.test"),
+            vault: SystemVault::new(crate::TEST_IDENTIFIER),
         }
     }
 
@@ -167,6 +171,15 @@ impl SystemCredentials {
             CredentialKind::ApiKey(SearchProvider::Brave) => "brave-image-search",
             CredentialKind::ApiKey(SearchProvider::Ollama) => "ollama-web-search",
             CredentialKind::ApiKey(SearchProvider::Openai) => "openai-image-search",
+            CredentialKind::SearchVerification(SearchProvider::Brave) => {
+                "brave-search-verification"
+            }
+            CredentialKind::SearchVerification(SearchProvider::Ollama) => {
+                "ollama-search-verification"
+            }
+            CredentialKind::SearchVerification(SearchProvider::Openai) => {
+                "openai-search-verification"
+            }
             CredentialKind::OpenAiSettings => "openai-image-search-settings",
             CredentialKind::ChatGptHost => "chatgpt-image-search-host",
             CredentialKind::ChatGptSession => "chatgpt-image-search-session",
@@ -175,6 +188,16 @@ impl SystemCredentials {
 }
 
 impl CredentialStore for SystemCredentials {
+    fn lock_search(&self, provider: SearchProvider) -> Result<CredentialSessionLock, String> {
+        // OpenAI account changes already hold the session lock. Keep unrelated
+        // services independent, including during interactive ChatGPT sign-in.
+        match provider {
+            SearchProvider::Brave => self.shared_file_lock(".brave-search.lock"),
+            SearchProvider::Ollama => self.shared_file_lock(".ollama-search.lock"),
+            SearchProvider::Openai => self.lock_session(),
+        }
+    }
+
     fn lock_session(&self) -> Result<CredentialSessionLock, String> {
         let file = self
             .session_file()

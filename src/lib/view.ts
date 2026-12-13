@@ -1,36 +1,41 @@
 import { localizeBackendError } from "./backend-i18n.js";
-import { answers, configuredSearchProviders, tagNameMaxLength } from "./controller.js";
+import {
+  answers,
+  canTestSearchConnection,
+  configuredSearchProviders,
+  tagNameMaxLength,
+} from "./controller.js";
 import type { AppState, View } from "./controller.js";
 import { t, getLanguagePreference } from "./i18n.js";
 import { escapeHtml } from "./html.js";
 import { matchesSelectedTags } from "./tag-filter.js";
 import { tierRows } from "./tier.js";
-import type { Item, SearchProvider } from "./types.js";
+import type { Item, ReportFormat, SearchProvider } from "./types.js";
 
 const e = escapeHtml;
 const disabled = (state: AppState): string => (state.busy ? " disabled" : "");
 const number = (value: number): string => value.toFixed(2);
+const reportFormats: Record<ReportFormat, string> = {
+  pdf: "PDF",
+  html: "HTML",
+  markdown: "Markdown (.md)",
+};
 const providerNames: Record<SearchProvider, string> = {
   brave: "Brave",
   ollama: "Ollama",
   openai: "OpenAI",
 };
 
-function keyStatus(s: AppState, provider: SearchProvider): string {
-  if (s.settings?.errors?.[provider] !== undefined) return t("確認できません");
-  if (!s.checkedProviders.includes(provider)) return t("未確認");
-  return (
-    provider === "brave"
-      ? s.settings?.braveConfigured
-      : provider === "ollama"
-        ? s.settings?.ollamaConfigured
-        : s.settings?.openaiConfigured
-  )
-    ? t("設定済み")
-    : t("未設定");
+function loadSettingsButton(s: AppState): string {
+  return `<button type="button" class="text-button" data-action="check-search-settings" aria-describedby="credential-notice"${s.busy || s.testingProviders.length ? " disabled" : ""}>${t("保存済みの設定を読み込む")}</button>`;
 }
-function credentialAccess(s: AppState): string {
-  return `<div class="settings-note"><p>${t("画像検索のAPIキーを安全に保存・読み出すため、OSの資格情報ストアを使います。macOSではキーチェーンの確認が出ることがあります。")}</p><p class="muted small">${t("画像検索を使わなくても、比較やファイルからの画像登録を続けられます。")}</p><p class="small">Brave: ${keyStatus(s, "brave")} · Ollama: ${keyStatus(s, "ollama")} · OpenAI: ${keyStatus(s, "openai")}</p><button type="button" class="secondary" data-action="check-search-settings"${disabled(s)}>${t("保存済みキー・接続を確認")}</button></div>`;
+function credentialAccess(s: AppState, showButton = false): string {
+  const inaccessible = (Object.keys(s.settings?.errors ?? {}) as SearchProvider[])
+    .map((provider) => providerNames[provider])
+    .join(", ");
+  return `<div class="settings-note"><p id="credential-notice">${t("画像検索のAPIキーを安全に保存・読み出すため、OSの資格情報ストアを使います。macOSではキーチェーンの確認が出ることがあります。")}</p><p class="muted small">${t("画像検索を使わなくても、比較やファイルからの画像登録を続けられます。")}</p>
+    ${inaccessible && s.modal ? `<p class="small">${inaccessible} · ${t("確認できません")}</p>` : ""}
+    ${showButton ? loadSettingsButton(s) : ""}</div>`;
 }
 function picture(item: Item, assetUrl: (path: string) => string, large = false): string {
   return item.image
@@ -149,31 +154,123 @@ function tierView(s: AppState, assetUrl: (path: string) => string): string {
 }
 function settingsView(s: AppState): string {
   const language = getLanguagePreference();
-  return `<header class="page-header"><div><p class="eyebrow">SETTINGS</p><h1>${t("設定")}</h1><p class="muted">${t("表示言語と画像検索サービスを設定してください。")}</p></div></header>${s.imageSearchReturn ? `<button type="button" class="secondary" data-action="resume-image-search"${disabled(s)}>${t("画像検索に戻る")}</button>` : ""}<section class="settings-card"><label for="app-language">${t("表示言語")}</label><select id="app-language" data-focus="app-language"${disabled(s)}><option value="system"${language === "system" ? " selected" : ""}>${t("システム設定に従う")}</option><option value="ja"${language === "ja" ? " selected" : ""}>日本語</option><option value="en"${language === "en" ? " selected" : ""}>English</option></select></section>${credentialAccess(s)}<section class="settings-grid">${(
-    ["brave", "ollama"] as const
-  )
-    .map((provider) => {
-      const configured =
-        provider === "brave" ? s.settings?.braveConfigured : s.settings?.ollamaConfigured;
-      const draft = provider === "brave" ? "braveKey" : "ollamaKey";
-      const error = s.settings?.errors?.[provider];
-      const readError =
-        error === undefined
-          ? undefined
-          : error
-            ? localizeBackendError(error)
-            : t("資格情報ストアから読み取れませんでした。");
-      const status = keyStatus(s, provider);
-      return `<article class="settings-card"><div class="section-heading"><h2>${provider === "brave" ? "Brave Search" : "Ollama Web Search"}</h2><span class="badge ${configured && !readError ? "ready" : ""}">${status}</span></div>${readError ? `<p class="error" role="alert">${e(readError)}</p>` : ""}<p>${provider === "brave" ? t("Web上の画像を検索し、候補を表示します。") : t("検索したWebページから代表画像を取得します。")}</p><p class="muted small">${t("{site} でAPIキーを取得できます。各サービスの料金・利用制限が適用されます。", { site: provider === "brave" ? "api-dashboard.search.brave.com" : "ollama.com/settings/keys" })}</p><form data-form="save-key" data-provider="${provider}"><label for="${draft}">${t("APIキー")}</label><input type="password" id="${draft}" data-draft="${draft}" data-focus="${draft}" value="${e(s.drafts[draft])}" autocomplete="off" placeholder="${configured ? t("変更する場合は新しいキーを入力") : t("APIキーを入力")}" required${disabled(s)} /><div class="form-actions"><button type="submit"${disabled(s)}>${t("保存")}</button>${configured || readError ? `<button class="text-button danger-text" type="button" data-action="remove-key" data-provider="${provider}"${disabled(s)}>${t("キーを削除")}</button>` : ""}</div></form></article>`;
-    })
-    .join(
-      "",
-    )}${openAiSettings(s)}</section><p class="settings-note">${t("APIキーはこの端末の資格情報ストアに保存されます。画像検索を設定しなくても、手動登録・画像なしで比較できます。")}</p><p class="muted small">Image search powered by Brave Search API / Ollama Web Search / OpenAI</p>`;
+  return `<header class="page-header"><h1>${t("設定")}</h1>
+    ${s.imageSearchReturn ? `<button type="button" class="secondary" data-action="resume-image-search"${disabled(s)}>${t("画像検索に戻る")}</button>` : ""}
+  </header>
+  <div class="settings-language">
+    <label for="app-language">${t("表示言語")}</label>
+    <select id="app-language" data-focus="app-language"${disabled(s)}>
+      <option value="system"${language === "system" ? " selected" : ""}>${t("システム設定に従う")}</option>
+      <option value="ja"${language === "ja" ? " selected" : ""}>日本語</option>
+      <option value="en"${language === "en" ? " selected" : ""}>English</option>
+    </select>
+  </div>
+  <section class="settings-grid">
+    <div class="settings-label"><h2>${t("画像検索")}</h2>${loadSettingsButton(s)}</div>
+    <article class="settings-card" data-provider="brave" aria-labelledby="brave-heading">
+      <h3 id="brave-heading">Brave Search</h3>
+      ${apiKeyField(s, "brave")}
+    </article>
+    <article class="settings-card" data-provider="ollama" aria-labelledby="ollama-heading">
+      <h3 id="ollama-heading">Ollama Web Search</h3>
+      ${apiKeyField(s, "ollama")}
+    </article>
+    ${openAiSettings(s)}
+    <p class="muted">${t("プラグのボタンで疎通テストを行うと、成功したサービスを画像検索に使えます。テストにも各サービスの料金・利用制限が適用されます。")}</p>
+    <details class="search-help">
+      <summary>${t("検索サービスとAPIキーの取得先")}</summary>
+      <p><strong>Brave Search</strong> ${t("Web上の画像を検索し、候補を表示します。")} ${t("{site} でAPIキーを取得できます。", { site: "api-dashboard.search.brave.com" })}</p>
+      <p><strong>Ollama Web Search</strong> ${t("検索したWebページから代表画像を取得します。")} ${t("{site} でAPIキーを取得できます。", { site: "ollama.com/settings/keys" })}</p>
+      <p><strong>OpenAI Image Search</strong> ${t("APIの都度課金が適用されます。ChatGPTプランとは別の料金です。platform.openai.com でAPIキーを取得できます。")}</p>
+      <p id="openai-model-help">${t("一覧にないモデルも直接入力して保存できます。一覧への掲載は画像検索への対応を保証しません。")}</p>
+    </details>
+  </section>
+  ${credentialAccess(s)}
+  <p class="muted small">Image search powered by Brave Search API / Ollama Web Search / OpenAI</p>`;
 }
+
+function connectionButton(s: AppState, provider: SearchProvider): string {
+  const label = t("疎通テスト");
+  return `<button type="button" class="connection-test" data-action="test-search-connection" data-provider="${provider}"
+    aria-label="${label}" title="${label}" aria-describedby="${provider}-heading ${provider}-connection"${canTestSearchConnection(s, provider) ? "" : " disabled"}>
+    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M9 3v5m6-5v5M6 8h12m-2 0v4a4 4 0 0 1-8 0V8m4 8v5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+    </svg>
+  </button>`;
+}
+
+function connectionStatus(s: AppState, provider: SearchProvider): string {
+  const readError = s.settings?.errors?.[provider];
+  const chatgpt = provider === "openai" && s.openaiAuthMode === "chatgpt";
+  let message = (!chatgpt && s.settingErrors[provider]) || s.connectionErrors[provider];
+  if (!message && readError !== undefined) {
+    message = readError
+      ? localizeBackendError(readError)
+      : t("資格情報ストアから読み取れませんでした。");
+  }
+  if (message) {
+    return `<p id="${provider}-connection" class="connection-status" role="alert">${e(message)}</p>`;
+  }
+  const status = s.testingProviders.includes(provider)
+    ? t("確認中…")
+    : configuredSearchProviders(s).includes(provider)
+      ? t("接続できました")
+      : "";
+  return `<p id="${provider}-connection" class="connection-status" role="status">${status}</p>`;
+}
+
+function apiKeyField(s: AppState, provider: SearchProvider): string {
+  const field = `${provider}Key`;
+  const configured =
+    s.settings?.[`${provider}Configured`] &&
+    (provider !== "openai" || s.settings.openaiAuthMode === "api");
+  const removable = configured || s.settings?.errors?.[provider] !== undefined;
+  return `<div class="settings-label">
+    <label for="${field}">${t("APIキー")}</label>
+    ${removable ? `<button class="text-button danger-text" type="button" data-action="remove-key" data-provider="${provider}"${disabled(s)}>${t("キーを削除")}</button>` : ""}
+  </div>
+  <div class="connection-row">
+    <input type="password" id="${field}" data-draft="${field}" data-focus="${field}" autocomplete="off"
+      placeholder="${configured ? "••••••••••••••••" : t("APIキーを入力")}" aria-describedby="${provider}-connection"${s.settingErrors[provider] || s.connectionErrors[provider] ? ' aria-invalid="true"' : ""}${disabled(s)} />
+    ${connectionButton(s, provider)}
+  </div>
+  ${connectionStatus(s, provider)}`;
+}
+
 function openAiSettings(s: AppState): string {
-  const settings = s.settings;
-  const error = settings?.errors?.openai;
   const chatgpt = s.openaiAuthMode === "chatgpt";
+  const disableRefresh =
+    s.busy ||
+    s.testingProviders.includes("openai") ||
+    (s.settings?.openaiAuthMode ?? "api") !== s.openaiAuthMode;
+  const modelError = s.settingErrors.model;
+  return `<article class="settings-card" data-provider="openai" aria-labelledby="openai-heading">
+    <h3 id="openai-heading">OpenAI Image Search</h3>
+    <div class="openai-options">
+      <div>
+        <label for="openai-auth-mode">${t("取得方法")}</label>
+        <select id="openai-auth-mode" data-focus="openai-auth-mode"${disabled(s)}>
+          <option value="api"${chatgpt ? "" : " selected"}>${t("API（都度課金）")}</option>
+          <option value="chatgpt"${chatgpt ? " selected" : ""}>${t("ChatGPTプラン")}</option>
+        </select>
+      </div>
+      <div>
+        <div class="settings-label">
+          <label for="openaiModel">${t("モデルID")}</label>
+          <button type="button" class="text-button" data-action="refresh-openai-models"${disableRefresh ? " disabled" : ""}>${t("モデル一覧を更新")}</button>
+        </div>
+        <input id="openaiModel" data-draft="openaiModel" data-focus="openaiModel" list="openai-models"
+          value="${e(s.drafts.openaiModel)}" required maxlength="128" aria-describedby="openai-model-help${modelError ? " openai-model-error" : ""}"${modelError ? ' aria-invalid="true"' : ""}${disabled(s)} />
+        ${modelError ? `<p id="openai-model-error" class="connection-status" role="alert">${e(modelError)}</p>` : ""}
+        <datalist id="openai-models">${s.openaiModels.map((model) => `<option value="${e(model)}"></option>`).join("")}</datalist>
+      </div>
+    </div>
+    ${chatgpt ? chatGptSettings(s) : apiKeyField(s, "openai")}
+  </article>`;
+}
+
+function chatGptSettings(s: AppState): string {
+  const settings = s.settings;
   const connected = settings?.chatgptConnected;
   const sharing = settings?.chatgptSharing;
   const account = settings?.chatgptAccount;
@@ -181,10 +278,20 @@ function openAiSettings(s: AppState): string {
   const profileChoice = profiles.length
     ? `<label for="chatgpt-profile">${t("保存済みのChatGPTアカウント")}</label><select id="chatgpt-profile" data-focus="chatgpt-profile" aria-describedby="chatgpt-profile-help"${disabled(s)}>${settings?.chatgptActiveProfile ? "" : `<option value="" selected>${t("選択してください")}</option>`}${profiles.map((profile) => `<option value="${e(profile.id)}"${profile.id === settings?.chatgptActiveProfile ? " selected" : ""}>${e(profile.account ?? t("保存済みアカウント"))} · ${e(profile.id)}</option>`).join("")}</select><p id="chatgpt-profile-help" class="muted small">${t("保存済みのアカウントへ切り替えます。モデルIDと取得方法は変わりません。")}</p>`
     : "";
-  const authentication = chatgpt
-    ? `${profileChoice}<p>${connected ? t("ChatGPTに接続済み{account}", { account: account ? `: ${e(account)}` : "" }) : t("ChatGPTに接続してください。")}</p>${connected && sharing ? '<p class="badge ready">Using ChatGPT plan</p>' : connected ? `<p class="muted">${t("このアプリへの共有を許可するため、もう一度接続してください。")}</p>` : ""}<p class="muted small">${t("ChatGPTプランの利用制限が適用されます。")}</p><div class="form-actions">${!connected || !sharing ? `<button type="button" data-action="connect-chatgpt"${disabled(s)}>Continue with ChatGPT</button>` : ""}${connected || profiles.length ? `<button type="button" class="secondary" data-action="new-chatgpt-account"${disabled(s)}>${t("別のアカウントを追加")}</button>` : ""}${connected ? `<button type="button" class="text-button" data-action="chatgpt-usage"${disabled(s)}>${t("利用状況を管理")}</button><button type="button" class="text-button danger-text" data-action="disconnect-chatgpt"${disabled(s)}>${t("接続を解除")}</button>` : ""}</div>`
-    : `<p class="muted small">${t("APIの都度課金が適用されます。ChatGPTプランとは別の料金です。platform.openai.com でAPIキーを取得できます。")}</p><form data-form="save-key" data-provider="openai"><label for="openaiKey">${t("APIキー")}</label><input type="password" id="openaiKey" data-draft="openaiKey" data-focus="openaiKey" value="${e(s.drafts.openaiKey)}" autocomplete="off" placeholder="${t("APIキーを入力")}" required${disabled(s)} /><div class="form-actions"><button type="submit"${disabled(s)}>${t("保存")}</button><button class="text-button danger-text" type="button" data-action="remove-key" data-provider="openai"${disabled(s)}>${t("キーを削除")}</button></div></form>`;
-  return `<article class="settings-card"><div class="section-heading"><h2>OpenAI Image Search</h2><span class="badge ${configuredSearchProviders(s).includes("openai") ? "ready" : ""}">${keyStatus(s, "openai")}</span></div>${error === undefined ? "" : `<p class="error" role="alert">${e(error ? localizeBackendError(error) : t("接続状態を確認できませんでした。"))}</p>`}<p>${t("Web上の画像を検索し、候補を表示します。")}</p>${settings && settings.openaiAuthMode !== s.openaiAuthMode ? `<p class="muted small" role="status">${t("取得方法の変更は未保存です。検索には保存済みの{method}を使います。", { method: settings.openaiAuthMode === "chatgpt" ? t("ChatGPTプラン") : t("API（都度課金）") })}</p>` : ""}<form data-form="save-openai-settings"><label for="openai-auth-mode">${t("取得方法")}</label><select id="openai-auth-mode" data-focus="openai-auth-mode"${disabled(s)}><option value="api"${chatgpt ? "" : " selected"}>${t("API（都度課金）")}</option><option value="chatgpt"${chatgpt ? " selected" : ""}>${t("ChatGPTプラン")}</option></select><label for="openaiModel">${t("モデルID")}</label><input id="openaiModel" data-draft="openaiModel" data-focus="openaiModel" list="openai-models" value="${e(s.drafts.openaiModel)}" required maxlength="128" aria-describedby="openai-model-help"${disabled(s)} /><datalist id="openai-models">${s.openaiModels.map((model) => `<option value="${e(model)}"></option>`).join("")}</datalist><p id="openai-model-help" class="muted small">${t("一覧にないモデルも直接入力して保存できます。一覧への掲載は画像検索への対応を保証しません。一覧は保存済みの取得方法で取得するため、取得方法を変更したら先に保存してください。保存した取得方法とモデルは次の検索に適用されます。")}</p><div class="form-actions"><button type="submit"${disabled(s)}>${t("取得方法とモデルを保存")}</button><button type="button" class="secondary" data-action="refresh-openai-models"${s.busy || (settings && settings.openaiAuthMode !== s.openaiAuthMode) ? " disabled" : ""}>${t("モデル一覧を更新")}</button></div></form>${authentication}</article>`;
+  return `${profileChoice}
+    <div class="connection-row">
+      <div>${connected ? t("ChatGPTに接続済み{account}", { account: account ? `: ${e(account)}` : "" }) : t("ChatGPTに接続してください。")}
+        ${connected && sharing ? '<span class="badge ready">Using ChatGPT plan</span>' : connected ? `<p class="muted">${t("このアプリへの共有を許可するため、もう一度接続してください。")}</p>` : ""}
+      </div>
+      ${connectionButton(s, "openai")}
+    </div>
+    ${connectionStatus(s, "openai")}
+    <p class="muted small">${t("ChatGPTプランの利用制限が適用されます。")}</p>
+    <div class="form-actions">
+      ${!connected || !sharing ? `<button type="button" data-action="connect-chatgpt"${disabled(s)}>Continue with ChatGPT</button>` : ""}
+      ${connected || profiles.length ? `<button type="button" class="secondary" data-action="new-chatgpt-account"${disabled(s)}>${t("別のアカウントを追加")}</button>` : ""}
+      ${connected ? `<button type="button" class="text-button" data-action="chatgpt-usage"${disabled(s)}>${t("利用状況を管理")}</button><button type="button" class="text-button danger-text" data-action="disconnect-chatgpt"${disabled(s)}>${t("接続を解除")}</button>` : ""}
+    </div>`;
 }
 function sourceHost(source: string): string {
   try {
@@ -208,7 +315,13 @@ function modalView(s: AppState): string {
     body = `<p>${e(t("「{name}」のリスト名・項目名・タグを ZIP ファイルに保存します。", { name: s.active?.name ?? "" }))}</p><p class="muted">${t("比較履歴・評価は含みません。")}</p>${exportImageOption(s)}${s.busy ? `<p role="status">${t("エクスポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
   } else if (modal.kind === "export-report") {
     title = t("{view}を出力", { view: modal.view === "ranking" ? t("ランキング") : t("Tier 表") });
-    body = `<p>${e(t("「{name}」の、現在のタグ絞り込みに一致する全項目を保存します。", { name: s.active?.name ?? "" }))}</p><label for="report-format">${t("ファイル形式")}</label><select id="report-format" data-focus="report-format"${disabled(s)}><option value="pdf"${s.reportFormat === "pdf" ? " selected" : ""}>PDF</option><option value="html"${s.reportFormat === "html" ? " selected" : ""}>HTML</option></select>${exportImageOption(s)}${s.busy ? `<p role="status">${t("表を作成・保存しています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-report-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+    const options = Object.entries(reportFormats)
+      .map(
+        ([format, label]) =>
+          `<option value="${format}"${s.reportFormat === format ? " selected" : ""}>${label}</option>`,
+      )
+      .join("");
+    body = `<p>${e(t("「{name}」の、現在のタグ絞り込みに一致する全項目を保存します。", { name: s.active?.name ?? "" }))}</p><label for="report-format">${t("ファイル形式")}</label><select id="report-format" data-focus="report-format"${disabled(s)}>${options}</select>${s.reportFormat === "markdown" ? "" : exportImageOption(s)}${s.busy ? `<p role="status">${t("表を作成・保存しています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-report-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
   } else if (modal.kind === "import-list") {
     title = t("リストをインポート");
     body = `<p>${t("Mizu Pairrank でエクスポートした ZIP ファイルから、リスト名・項目名・タグを取り込みます。画像が含まれる場合は画像も取り込みます。")}</p><p class="muted">${t("新しいリストとして追加します。既存のリストは変更せず、比較は最初から始められます。")}</p>${s.busy ? `<p role="status">${t("インポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-import"${disabled(s)}>${t("ファイルを選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
@@ -217,8 +330,8 @@ function modalView(s: AppState): string {
     const run = s.bulkRun;
     const providers = configuredSearchProviders(s);
     const missing = s.active?.items.filter((entry) => !entry.image).length ?? 0;
-    let providerChoice = `<p class="muted">${t("設定済みの検索元がまだ確認できていません。")}<button type="button" class="text-button" data-view="settings">${t("検索設定を開く")}</button></p>`;
-    if (providers.length > 1) {
+    let providerChoice = `<p class="muted">${t("検索設定でキーや接続を設定し、疎通テストを実行してください。")}<button type="button" class="text-button" data-view="settings">${t("検索設定を開く")}</button></p>`;
+    if (providers.length > 1 || (providers.length === 1 && !s.bulkProvider)) {
       providerChoice = `<label for="bulk-provider">${t("検索元")}</label><select id="bulk-provider" data-focus="bulk-provider"${run || s.busy ? " disabled" : ""}><option value=""${s.bulkProvider ? "" : " selected"}>${t("選択してください")}</option>${providers.map((provider) => `<option value="${provider}"${s.bulkProvider === provider ? " selected" : ""}>${providerNames[provider]}</option>`).join("")}</select>`;
     } else if (providers.length === 1) {
       providerChoice = `<p>${t("検索元: {provider}", { provider: providerNames[providers[0]!] })}</p>`;
@@ -226,7 +339,7 @@ function modalView(s: AppState): string {
     const summary = run
       ? `<div class="bulk-progress" role="status"><p>${t("{done} / {total} 件を処理 · 登録 {registered} 件 · 見送り {skipped} 件", { done: run.done, total: run.total, registered: run.registered, skipped: run.skipped })}</p><progress max="${run.total}" value="${run.done}" aria-label="${t("画像登録の進捗")}"></progress>${run.running ? `<p class="muted">${run.stopping ? t("現在の項目が終わり次第停止します…") : t("画像を検索して登録しています…")}</p>` : `<p>${run.stopped ? t("停止しました。") : s.error ? t("途中で停止しました。") : t("一括処理が完了しました。")}</p>`}</div>`
       : "";
-    body = `<p>${t("開いているリストの画像未登録 {count} 件を処理します。各サービスの料金・利用制限が適用されます。", { count: run?.total ?? missing })}</p>${run ? "" : credentialAccess(s) + providerChoice}${summary}<div class="form-actions">${run?.running ? `<button type="button" class="secondary" data-action="stop-bulk-images"${run.stopping ? " disabled" : ""}>${run.stopping ? t("停止待ち") : t("停止")}</button>` : run ? `<button type="button" class="secondary" data-action="close-modal">${t("閉じる")}</button>` : `<button type="button" data-action="start-bulk-images"${s.busy || !s.bulkProvider ? " disabled" : ""}>${t("一括登録を開始")}</button><button type="button" class="secondary" data-action="close-modal">${t("キャンセル")}</button>`}</div>`;
+    body = `<p>${t("開いているリストの画像未登録 {count} 件を処理します。各サービスの料金・利用制限が適用されます。", { count: run?.total ?? missing })}</p>${run ? "" : credentialAccess(s, true) + providerChoice}${summary}<div class="form-actions">${run?.running ? `<button type="button" class="secondary" data-action="stop-bulk-images"${run.stopping ? " disabled" : ""}>${run.stopping ? t("停止待ち") : t("停止")}</button>` : run ? `<button type="button" class="secondary" data-action="close-modal">${t("閉じる")}</button>` : `<button type="button" data-action="start-bulk-images"${s.busy || !s.bulkProvider ? " disabled" : ""}>${t("一括登録を開始")}</button><button type="button" class="secondary" data-action="close-modal">${t("キャンセル")}</button>`}</div>`;
   } else if (modal.kind === "tags") {
     title =
       modal.itemId === undefined
@@ -255,7 +368,14 @@ function modalView(s: AppState): string {
     }</div><form data-form="save-tag" class="tag-form"><label for="tag-name">${s.tagEditingId === null ? t("新しいタグ名") : t("タグ名を変更")}</label><input id="tag-name" data-tag-draft data-focus="tag-draft" aria-describedby="tag-name-limit" value="${e(s.tagDraft)}" required${disabled(s)} /><p id="tag-name-limit" class="muted small">${t("{count}文字以内", { count: tagNameMaxLength })}</p><div class="form-actions"><button type="submit"${disabled(s)}>${s.tagEditingId === null ? t("タグを追加") : t("変更を保存")}</button>${s.tagEditingId !== null ? `<button type="button" class="secondary" data-action="cancel-tag-edit"${disabled(s)}>${t("キャンセル")}</button>` : ""}</div></form>${modal.itemId === undefined ? "" : `<p class="muted small">${t("ここで作成したタグは、この項目にも付きます。")}</p>`}`;
   } else if (modal.kind === "image") {
     title = t("{name} の画像", { name: item?.name ?? t("項目") });
-    const configured = configuredSearchProviders(s).includes(s.provider);
+    const providers = configuredSearchProviders(s);
+    const configured = providers.includes(s.provider);
+    const options = providers
+      .map(
+        (provider) =>
+          `<option value="${provider}"${s.provider === provider ? " selected" : ""}>${providerNames[provider]}</option>`,
+      )
+      .join("");
     const error = s.settings?.errors?.[s.provider];
     const readError =
       error === undefined
@@ -263,14 +383,18 @@ function modalView(s: AppState): string {
         : error
           ? localizeBackendError(error)
           : t("資格情報ストアから読み取れませんでした。");
-    const needsCheck = !s.checkedProviders.includes(s.provider) || readError !== undefined;
+    const needsCheck = providers.length === 0 && (!s.settings || readError !== undefined);
     const searchAction = needsCheck
-      ? `<button type="button" data-action="check-search-settings" data-focus="image-search-action" aria-describedby="image-search-status"${disabled(s)}>${t("接続を確認")}</button>`
+      ? `<button type="button" data-action="check-search-settings" data-focus="image-search-action" aria-describedby="image-search-status"${s.busy || s.testingProviders.length ? " disabled" : ""}>${t("設定を読み込む")}</button>`
       : `<button type="submit" data-focus="image-search-action"${disabled(s)}${!configured ? ' disabled aria-describedby="image-search-status"' : ""}>${t("検索")}</button>`;
-    const settingsMessage = readError
-      ? e(t("検索の接続状態を確認できません: {error}", { error: readError }))
-      : `${t("検索の接続状態は{status}です。", { status: keyStatus(s, s.provider) })} ${needsCheck ? t("検索するには、まず「接続を確認」を押してください。") : t("検索設定でキーや接続を設定してください。")}`;
-    body = `<div class="image-options"><button class="secondary" data-action="local-image"${disabled(s)}>${t("ファイルから登録")}</button><button class="text-button" data-action="no-image"${s.busy || !item?.image ? " disabled" : ""}>${t("画像なしにする")}</button></div><div class="divider"></div><h3>${t("ネットで画像を探す")}</h3>${credentialAccess(s)}<form data-form="search-images" class="image-search"><label class="sr-only" for="search-provider">${t("検索元")}</label><select id="search-provider" data-focus="provider"${disabled(s)}><option value="brave"${s.provider === "brave" ? " selected" : ""}>Brave</option><option value="ollama"${s.provider === "ollama" ? " selected" : ""}>Ollama</option><option value="openai"${s.provider === "openai" ? " selected" : ""}>OpenAI</option></select><label class="sr-only" for="image-query">${t("検索語")}</label><input id="image-query" data-draft="query" data-focus="query" value="${e(s.drafts.query)}" required${disabled(s)} />${searchAction}</form>${s.provider === "openai" ? `<p class="muted small">${e(t("モデル: {model}", { model: s.settings?.openaiModel ?? s.drafts.openaiModel }))} · ${s.settings?.openaiAuthMode === "chatgpt" ? (s.settings.chatgptConnected && s.settings.chatgptSharing ? "Using ChatGPT plan" : t("ChatGPTプラン（未接続）")) : t("API（都度課金）")} <button type="button" class="text-button" data-view="settings"${disabled(s)}>${t("モデル・取得方法を変更")}</button></p>` : ""}${readError || !configured ? `<p id="image-search-status" class="muted">${settingsMessage}<button class="text-button" data-view="settings"${disabled(s)}>${t("検索設定を開く")}</button></p>` : ""}${s.busy ? `<p role="status">${t("処理中です…")}</p>` : ""}${s.searched && !s.candidates.length && !s.busy && !s.error ? `<p class="empty compact">${t("画像が見つかりませんでした。検索語や検索元を変えてみてください。")}</p>` : ""}<div class="image-results">${s.candidates.map((candidate, index) => `<button class="image-result" data-action="choose-image" data-index="${index}"${disabled(s)}><img src="${e(candidate.previewUrl)}" alt="${e(candidate.title)}" loading="lazy" /><span>${e(candidate.title)}</span><small title="${e(candidate.sourceUrl)}">${e(sourceHost(candidate.sourceUrl))}</small></button>`).join("")}</div>${item?.image?.sourceUrl ? `<p class="muted source-url">${e(t("現在の画像の出典：{url}", { url: item.image.sourceUrl }))}</p>` : ""}`;
+    const settingsMessage = providers.length
+      ? t("疎通テストに成功した検索元を選択してください。")
+      : readError
+        ? e(t("検索の接続状態を確認できません: {error}", { error: readError }))
+        : needsCheck
+          ? t("検索するには、まず保存済みの設定を読み込んでください。")
+          : t("検索設定でキーや接続を設定し、疎通テストを実行してください。");
+    body = `<div class="image-options"><button class="secondary" data-action="local-image"${disabled(s)}>${t("ファイルから登録")}</button><button class="text-button" data-action="no-image"${s.busy || !item?.image ? " disabled" : ""}>${t("画像なしにする")}</button></div><div class="divider"></div><h3>${t("ネットで画像を探す")}</h3>${credentialAccess(s, !needsCheck)}<form data-form="search-images" class="image-search"><label class="sr-only" for="search-provider">${t("検索元")}</label><select id="search-provider" data-focus="provider"${s.busy || !providers.length ? " disabled" : ""}>${configured ? "" : `<option value="" selected disabled>${t("選択してください")}</option>`}${options}</select><label class="sr-only" for="image-query">${t("検索語")}</label><input id="image-query" data-draft="query" data-focus="query" value="${e(s.drafts.query)}" required${disabled(s)} />${searchAction}</form>${configured && s.provider === "openai" ? `<p class="muted small">${e(t("モデル: {model}", { model: s.settings?.openaiModel ?? s.drafts.openaiModel }))} · ${s.settings?.openaiAuthMode === "chatgpt" ? (s.settings.chatgptConnected && s.settings.chatgptSharing ? "Using ChatGPT plan" : t("ChatGPTプラン（未接続）")) : t("API（都度課金）")} <button type="button" class="text-button" data-view="settings"${disabled(s)}>${t("モデル・取得方法を変更")}</button></p>` : ""}${readError || !configured ? `<p id="image-search-status" class="muted">${settingsMessage}<button class="text-button" data-view="settings"${disabled(s)}>${t("検索設定を開く")}</button></p>` : ""}${s.busy ? `<p role="status">${t("処理中です…")}</p>` : ""}${s.searched && !s.candidates.length && !s.busy && !s.error ? `<p class="empty compact">${t("画像が見つかりませんでした。検索語や検索元を変えてみてください。")}</p>` : ""}<div class="image-results">${s.candidates.map((candidate, index) => `<button class="image-result" data-action="choose-image" data-index="${index}"${disabled(s)}><img src="${e(candidate.previewUrl)}" alt="${e(candidate.title)}" loading="lazy" /><span>${e(candidate.title)}</span><small title="${e(candidate.sourceUrl)}">${e(sourceHost(candidate.sourceUrl))}</small></button>`).join("")}</div>${item?.image?.sourceUrl ? `<p class="muted source-url">${e(t("現在の画像の出典：{url}", { url: item.image.sourceUrl }))}</p>` : ""}`;
   } else if (modal.kind === "reset-comparisons") {
     title = t("比較をリセット");
     body = `<p>${e(t("「{name}」の比較を最初からやり直しますか？", { name: s.active?.name ?? "" }))}</p><p>${t("比較履歴・評価・比較回数・順位ほぼ確定の判定履歴を初期化します。この操作は元に戻せません。")}</p><p class="muted">${t("リスト名・項目・タグ・画像は残ります。順位は登録順に戻ります。")}</p><div class="form-actions"><button class="danger" data-action="confirm-reset-comparisons"${disabled(s)}>${t("リセットする")}</button><button class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;

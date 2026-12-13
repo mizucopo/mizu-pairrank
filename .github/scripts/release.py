@@ -3119,9 +3119,7 @@ def tauri_tag_receipt(git, row, prefix="refs/tags/"):
         and isinstance(receipt["platforms"], list)
         and bool(receipt["platforms"])
         and len(set(receipt["platforms"])) == len(receipt["platforms"])
-        and set(receipt["platforms"]) <= set(TAURI_PLATFORMS)
-        and type(receipt.get("linux_appimage", False)) is bool
-        and (not receipt.get("linux_appimage") or "linux-x86_64" in receipt["platforms"]),
+        and set(receipt["platforms"]) <= set(TAURI_PLATFORMS),
         f"Invalid Tauri distribution annotation on {tag!r}",
     )
     record = record_at(git, commit)
@@ -3166,26 +3164,18 @@ def tauri_release_state(receipt, releases):
             if asset["state"] == "uploaded"
             and type(asset["size"]) is int and asset["size"] > 0
         }
-    # Check the format recorded at release time, even after the project changes it.
-    prefix = f"{receipt['repository'].split('/')[1]}-{receipt['version']}"
-    required = []
-    for platform in receipt["platforms"]:
-        if platform == "linux-x86_64" and receipt.get("linux_appimage"):
-            package = f"{prefix}-{platform}.AppImage"
-            required.append(package)
-            if not receipt["prerelease"]:
-                required.extend([package + ".sig", "latest.json"])
-        else:
-            required.append(f"{prefix}-{platform}.zip")
-    missing = [name for name in required if name not in uploaded]
+    name = receipt["repository"].split("/")[1]
+    missing = [
+        zip_name for platform in receipt["platforms"]
+        if (zip_name := f"{name}-{receipt['version']}-{platform}.zip") not in uploaded
+    ]
     if release is None:
         return "unpublished", missing, False
     if release["draft"]:
         return "draft", missing, False
     if release["prerelease"] != receipt["prerelease"]:
         return "published with unexpected prerelease setting", missing, True
-    incomplete = "published with missing assets" if receipt.get("linux_appimage") else "published with missing ZIPs"
-    return (incomplete if missing else "complete"), missing, True
+    return ("published with missing ZIPs" if missing else "complete"), missing, True
 
 
 def tauri_stable_successors(receipt, receipts, main_positions):
@@ -3199,7 +3189,6 @@ def tauri_stable_successors(receipt, receipts, main_positions):
         and main_positions.get(candidate["source"], position) < position
         and version_key(candidate["version"], "semver") > version
         and set(receipt["platforms"]) <= set(candidate["platforms"])
-        and (not receipt.get("linux_appimage") or candidate.get("linux_appimage"))
     ]
 
 
@@ -3281,13 +3270,10 @@ def tauri_verified_recovery(git, gh, receipt, receipts, positions, releases):
             continue
         seen_tags.add(tag)
         try:
-            probe = {**receipt, "tag": tag, "version": tag, "repository": gh.repository}
-            # A ZIP release can be superseded by an AppImage. The fetched tag
-            # must still confirm the actual format and all required assets.
-            probes = [probe]
-            if "linux-x86_64" in receipt["platforms"] and not receipt.get("linux_appimage"):
-                probes.append({**probe, "linux_appimage": True})
-            if not any(tauri_release_state(item, releases)[0] == "complete" for item in probes):
+            if tauri_release_state(
+                {**receipt, "tag": tag, "version": tag, "repository": gh.repository},
+                releases,
+            )[0] != "complete":
                 continue
             refreshed, refreshed_positions = tauri_fetch_successor(git, gh, tag)
             successors = tauri_stable_successors(receipt, refreshed, refreshed_positions)
@@ -3445,7 +3431,7 @@ def tauri_alert(gh, receipt, run, recovery_tag):
         "title": f"Tauri release {tag} is {state}",
         "body": (
             f"Tag `{tag}` is {state}.\n\n"
-            f"Required assets missing or incompletely uploaded\n{missing_list}\n\n"
+            f"Required ZIPs missing or incompletely uploaded\n{missing_list}\n\n"
             f"Original Actions run ({result})\n{url}\n\n{marker}"
         ),
     })
@@ -3488,7 +3474,7 @@ def tauri_log_recovery(receipt, state, missing, run, tag):
     result = f"{run['conclusion']}, attempt {run['run_attempt']}" if run else "unavailable"
     missing_list = ", ".join(missing) or "none"
     print(
-        f"Tauri release {receipt['tag']} is {state}. Missing assets: {missing_list}. "
+        f"Tauri release {receipt['tag']} is {state}; required ZIPs missing: {missing_list}. "
         f"Original run {receipt['run']} ({result}). Distribution recovered in stable {tag}."
     )
     return True

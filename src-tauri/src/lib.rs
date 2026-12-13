@@ -26,6 +26,18 @@ use tauri_plugin_dialog::DialogExt;
 
 const MAX_IMAGE_RESPONSES: usize = 4;
 
+#[cfg(test)]
+const PREVIOUS_IDENTIFIER: &str = "dev.mizu.pairrank";
+#[cfg(test)]
+const TEST_IDENTIFIER: &str = "dev.mizu.mizu-pairrank.test";
+
+#[cfg(test)]
+fn configured_identifier() -> String {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    config["identifier"].as_str().unwrap().to_owned()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 enum AutoImageOutcome {
@@ -311,6 +323,7 @@ async fn save_report(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
         let label = match format {
             ReportFormat::Html => "HTML レポート / Report",
             ReportFormat::Pdf => "PDF レポート / Report",
+            ReportFormat::Markdown => "Markdown レポート / Report",
         };
         let Some(file) = app
             .dialog()
@@ -548,9 +561,59 @@ async fn undo_answer(
     database_job(app, move |db| db.undo_answer(list_id, expected_revision)).await
 }
 
+// Keep the single webview (including its debounce timers) alive until all
+// queued saves have settled. A failed save leaves its inline error visible.
+#[derive(Default)]
+struct SettingsClose {
+    pending: bool,
+    requested: bool,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum WriteStatus {
+    Pending,
+    Saved,
+    Failed,
+}
+
+impl SettingsClose {
+    fn defer_close(&mut self) -> bool {
+        self.requested = self.pending;
+        self.requested
+    }
+
+    fn update(&mut self, status: WriteStatus) -> bool {
+        self.pending = matches!(status, WriteStatus::Pending);
+        !self.pending && std::mem::take(&mut self.requested) && matches!(status, WriteStatus::Saved)
+    }
+}
+
+#[tauri::command]
+fn settings_write_status(app: AppHandle, status: WriteStatus) {
+    let close = app
+        .state::<Mutex<SettingsClose>>()
+        .lock()
+        .unwrap()
+        .update(status);
+    if close {
+        app.exit(0);
+    }
+}
+
 #[tauri::command]
 async fn search_settings(app: AppHandle) -> Result<SearchSettings, String> {
     image_service(&app)?.settings().await
+}
+#[tauri::command]
+async fn test_search_connection(
+    app: AppHandle,
+    provider: SearchProvider,
+    expected_openai: Option<images::ExpectedOpenAi>,
+) -> Result<(), String> {
+    image_service(&app)?
+        .test_connection(provider, expected_openai)
+        .await
 }
 #[tauri::command]
 async fn set_api_key(app: AppHandle, provider: SearchProvider, key: String) -> Result<(), String> {
@@ -559,16 +622,22 @@ async fn set_api_key(app: AppHandle, provider: SearchProvider, key: String) -> R
 #[tauri::command]
 async fn save_openai_settings(
     app: AppHandle,
-    model: String,
-    auth_mode: OpenAiAuthMode,
-) -> Result<(), String> {
+    model: Option<String>,
+    auth_mode: Option<OpenAiAuthMode>,
+) -> Result<(String, OpenAiAuthMode), String> {
     image_service(&app)?
         .save_openai_settings(model, auth_mode)
         .await
 }
 #[tauri::command]
-async fn openai_models(app: AppHandle) -> Result<Vec<String>, String> {
-    image_service(&app)?.openai_models().await
+async fn openai_models(app: AppHandle) -> Result<Vec<String>, SearchCommandError> {
+    image_service(&app)?
+        .openai_models()
+        .await
+        .map_err(|message| SearchCommandError {
+            connection_invalid: images::is_catalog_auth_error(&message),
+            message,
+        })
 }
 #[tauri::command]
 async fn connect_chatgpt(app: AppHandle, new_account: bool) -> Result<(), String> {
@@ -619,13 +688,32 @@ fn open_browser(url: String) -> Result<(), String> {
         Err("ブラウザーを開けませんでした。".to_owned())
     }
 }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchCommandError {
+    message: String,
+    connection_invalid: bool,
+}
+
+impl From<String> for SearchCommandError {
+    fn from(message: String) -> Self {
+        Self {
+            connection_invalid: images::is_connection_error(&message),
+            message,
+        }
+    }
+}
+
 #[tauri::command]
 async fn search_images(
     app: AppHandle,
     provider: SearchProvider,
     query: String,
-) -> Result<Vec<ImageCandidate>, String> {
-    image_service(&app)?.search(provider, query).await
+) -> Result<Vec<ImageCandidate>, SearchCommandError> {
+    image_service(&app)?
+        .search(provider, query)
+        .await
+        .map_err(Into::into)
 }
 #[tauri::command]
 async fn auto_register_image(
@@ -633,10 +721,11 @@ async fn auto_register_image(
     list_id: i64,
     item_id: i64,
     provider: SearchProvider,
-) -> Result<AutoImageOutcome, String> {
+) -> Result<AutoImageOutcome, SearchCommandError> {
     app.state::<Backend>()
         .auto_register_image(list_id, item_id, provider)
         .await
+        .map_err(Into::into)
 }
 #[tauri::command]
 async fn set_local_image(
@@ -726,6 +815,7 @@ async fn respond_to_image_request(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .manage(Mutex::new(SettingsClose::default()))
         .register_asynchronous_uri_scheme_protocol(
             "pairrank-image",
             |context, request, responder| {
@@ -769,7 +859,9 @@ pub fn run() {
             next_pair,
             answer,
             undo_answer,
+            settings_write_status,
             search_settings,
+            test_search_connection,
             set_api_key,
             save_openai_settings,
             openai_models,
@@ -783,8 +875,24 @@ pub fn run() {
             set_remote_image,
             remove_image
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run Tauri application");
+        .build(tauri::generate_context!())
+        .expect("failed to build Tauri application")
+        .run(|app, event| {
+            let defer = || {
+                app.state::<Mutex<SettingsClose>>()
+                    .lock()
+                    .unwrap()
+                    .defer_close()
+            };
+            match event {
+                tauri::RunEvent::WindowEvent {
+                    event: tauri::WindowEvent::CloseRequested { api, .. },
+                    ..
+                } if defer() => api.prevent_close(),
+                tauri::RunEvent::ExitRequested { api, .. } if defer() => api.prevent_exit(),
+                _ => {}
+            }
+        });
 }
 
 #[cfg(test)]
@@ -792,7 +900,21 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    const TEST_IDENTIFIER: &str = "dev.mizu.pairrank.test";
+    #[test]
+    fn closing_waits_for_queued_saves_and_stays_open_on_failure() {
+        let mut state = SettingsClose::default();
+        assert!(!state.defer_close());
+        assert!(!state.update(WriteStatus::Pending));
+        assert!(state.defer_close());
+        assert!(!state.update(WriteStatus::Failed));
+        assert!(!state.defer_close());
+        assert!(!state.update(WriteStatus::Pending));
+        assert!(!state.update(WriteStatus::Saved));
+        assert!(!state.update(WriteStatus::Pending));
+        assert!(state.defer_close());
+        assert!(state.update(WriteStatus::Saved));
+        assert!(!state.defer_close());
+    }
 
     #[tokio::test]
     async fn reports_without_images_work_when_image_storage_is_unavailable() {
@@ -1513,12 +1635,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn documents_storage_preserves_rankings_and_images_after_restart() {
+    async fn documents_storage_preserves_rankings_and_images_across_identifier_change() {
         let root = tempfile::tempdir().unwrap();
         let documents = root.path().join("Documents");
         std::fs::create_dir(&documents).unwrap();
         let storage = documents.join("mizu-pairrank");
-        let first = Backend::open_in_documents(Ok(documents.clone()), TEST_IDENTIFIER);
+        let first = Backend::open_in_documents(Ok(documents.clone()), PREVIOUS_IDENTIFIER);
         let (list_id, _, image) = list_with_image(&first).await;
         let saved = first
             .database_job(move |db| {
@@ -1538,7 +1660,9 @@ mod tests {
         let image_contents = std::fs::read(storage.join("images").join(&image.path)).unwrap();
         drop(first);
 
-        let reopened = Backend::open_in_documents(Ok(documents), TEST_IDENTIFIER);
+        let identifier = configured_identifier();
+        assert_ne!(identifier, PREVIOUS_IDENTIFIER);
+        let reopened = Backend::open_in_documents(Ok(documents), &identifier);
         let loaded = reopened
             .database_job(move |db| db.get_list(list_id))
             .await
