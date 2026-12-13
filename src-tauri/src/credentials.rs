@@ -80,7 +80,7 @@ impl SystemCredentials {
         }
         #[cfg(not(unix))]
         {
-            Self::new(app_data, SystemVault::new("dev.mizu.pairrank.test"))
+            Self::new(app_data, SystemVault::new(crate::TEST_IDENTIFIER))
         }
     }
 
@@ -94,7 +94,7 @@ impl SystemCredentials {
         Self {
             app_data,
             shared_lock_data: Arc::new(shared_lock_data),
-            vault: SystemVault::new("dev.mizu.pairrank.test"),
+            vault: SystemVault::new(crate::TEST_IDENTIFIER),
         }
     }
 
