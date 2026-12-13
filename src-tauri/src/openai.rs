@@ -240,7 +240,8 @@ impl OpenAiClient {
         }
     }
 
-    pub(crate) async fn search(&self, query: &str) -> Result<Vec<CandidateSeed>, String> {
+    #[cfg(test)]
+    async fn search(&self, query: &str) -> Result<Vec<CandidateSeed>, String> {
         if query.trim().is_empty()
             || query.chars().count() > 400
             || query.split_whitespace().count() > 50
@@ -249,11 +250,20 @@ impl OpenAiClient {
         }
         let settings = self.settings().await?;
         let secret = self.authorization(settings.auth_mode).await?;
-        let request = search_request(&settings.model, &secret, query)?;
+        self.search_authorized(query, &settings, &secret).await
+    }
+
+    pub(crate) async fn search_authorized(
+        &self,
+        query: &str,
+        settings: &OpenAiSettings,
+        secret: &str,
+    ) -> Result<Vec<CandidateSeed>, String> {
+        let request = search_request(&settings.model, secret, query)?;
         let response = self.transport.send(request, MAX_RESPONSE_BYTES).await?;
         let context = ErrorContext {
-            settings: &settings,
-            secret: &secret,
+            settings,
+            secret,
             status: response.status,
             request_id: response.request_id.as_deref(),
         };

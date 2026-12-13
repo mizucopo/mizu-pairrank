@@ -553,6 +553,16 @@ async fn search_settings(app: AppHandle) -> Result<SearchSettings, String> {
     image_service(&app)?.settings().await
 }
 #[tauri::command]
+async fn test_search_connection(
+    app: AppHandle,
+    provider: SearchProvider,
+    expected_openai: Option<images::ExpectedOpenAi>,
+) -> Result<(), String> {
+    image_service(&app)?
+        .test_connection(provider, expected_openai)
+        .await
+}
+#[tauri::command]
 async fn set_api_key(app: AppHandle, provider: SearchProvider, key: String) -> Result<(), String> {
     image_service(&app)?.set_api_key(provider, key).await
 }
@@ -619,13 +629,32 @@ fn open_browser(url: String) -> Result<(), String> {
         Err("ブラウザーを開けませんでした。".to_owned())
     }
 }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SearchCommandError {
+    message: String,
+    connection_invalid: bool,
+}
+
+impl From<String> for SearchCommandError {
+    fn from(message: String) -> Self {
+        Self {
+            connection_invalid: images::is_connection_error(&message),
+            message,
+        }
+    }
+}
+
 #[tauri::command]
 async fn search_images(
     app: AppHandle,
     provider: SearchProvider,
     query: String,
-) -> Result<Vec<ImageCandidate>, String> {
-    image_service(&app)?.search(provider, query).await
+) -> Result<Vec<ImageCandidate>, SearchCommandError> {
+    image_service(&app)?
+        .search(provider, query)
+        .await
+        .map_err(Into::into)
 }
 #[tauri::command]
 async fn auto_register_image(
@@ -633,10 +662,11 @@ async fn auto_register_image(
     list_id: i64,
     item_id: i64,
     provider: SearchProvider,
-) -> Result<AutoImageOutcome, String> {
+) -> Result<AutoImageOutcome, SearchCommandError> {
     app.state::<Backend>()
         .auto_register_image(list_id, item_id, provider)
         .await
+        .map_err(Into::into)
 }
 #[tauri::command]
 async fn set_local_image(
@@ -770,6 +800,7 @@ pub fn run() {
             answer,
             undo_answer,
             search_settings,
+            test_search_connection,
             set_api_key,
             save_openai_settings,
             openai_models,

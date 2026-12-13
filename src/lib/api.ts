@@ -1,6 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
 
-import type { AppApi } from "./types.js";
+import { SearchConnectionError, type AppApi } from "./types.js";
+
+async function invokeSearch<T>(command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    if (
+      typeof error === "object" &&
+      error &&
+      "message" in error &&
+      typeof error.message === "string" &&
+      "connectionInvalid" in error
+    ) {
+      if (error.connectionInvalid === true)
+        throw new SearchConnectionError(error.message, { cause: error });
+      throw new Error(error.message, { cause: error });
+    }
+    throw error;
+  }
+}
 
 export const api: AppApi = {
   listSummaries: () => invoke("list_summaries"),
@@ -40,6 +59,8 @@ export const api: AppApi = {
     }),
   undoAnswer: (listId, expectedRevision) => invoke("undo_answer", { listId, expectedRevision }),
   searchSettings: () => invoke("search_settings"),
+  testSearchConnection: (provider, expectedOpenai) =>
+    invoke("test_search_connection", { provider, expectedOpenai }),
   setApiKey: (provider, key) => invoke("set_api_key", { provider, key }),
   saveOpenAiSettings: (model, authMode) => invoke("save_openai_settings", { model, authMode }),
   openAiModels: () => invoke("openai_models"),
@@ -47,9 +68,9 @@ export const api: AppApi = {
   selectChatGptProfile: (profileId) => invoke("select_chatgpt_profile", { profileId }),
   disconnectChatGpt: () => invoke("disconnect_chatgpt"),
   openChatGptUsage: () => invoke("open_chatgpt_usage"),
-  searchImages: (provider, query) => invoke("search_images", { provider, query }),
+  searchImages: (provider, query) => invokeSearch("search_images", { provider, query }),
   autoRegisterImage: (listId, itemId, provider) =>
-    invoke("auto_register_image", { listId, itemId, provider }),
+    invokeSearch("auto_register_image", { listId, itemId, provider }),
   setLocalImage: (listId, itemId) => invoke("set_local_image", { listId, itemId }),
   setRemoteImage: (listId, itemId, candidate) =>
     invoke("set_remote_image", { listId, itemId, candidate }),

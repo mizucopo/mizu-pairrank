@@ -80,7 +80,7 @@ export function mountApp(
     const isGlobal =
       button.closest(".sidebar") ||
       button.dataset.action === "create-list" ||
-      button.form?.dataset.form === "save-key";
+      button.closest(".settings-card") !== null;
     return {
       key,
       listId: isGlobal ? null : renderedListId,
@@ -164,6 +164,16 @@ export function mountApp(
           : "asset",
       ),
     );
+    // Keep a partially entered password editable across renders, without ever
+    // interpolating a secret into HTML or reading a saved key back from the OS.
+    for (const field of ["braveKey", "ollamaKey", "openaiKey"] as const) {
+      const input = root.querySelector<HTMLInputElement>(`#${field}`);
+      if (input)
+        input.value =
+          focus instanceof HTMLInputElement && focus.id === field
+            ? focus.value
+            : controller.state.drafts[field];
+    }
     const languageSelect = root.querySelector<HTMLSelectElement>("#app-language");
     if (languageSelect) languageSelect.value = getLanguagePreference();
     renderedListId = controller.state.active?.id ?? null;
@@ -241,7 +251,11 @@ export function mountApp(
       return;
     }
     const field = target.dataset.draft;
-    if (draftField(field)) controller.state.drafts[field] = target.value;
+    if (field === "openaiModel") controller.editSearchSetting("model", target.value);
+    else if (field === "braveKey" || field === "ollamaKey" || field === "openaiKey") {
+      const provider = searchProvider(field.slice(0, -3));
+      if (provider) controller.editSearchSetting(provider, target.value);
+    } else if (draftField(field)) controller.state.drafts[field] = target.value;
   });
   root.addEventListener("compositionend", (event) => {
     const target = event.target;
@@ -263,7 +277,7 @@ export function mountApp(
     } else if (target instanceof HTMLSelectElement && target.id === "search-provider") {
       if (controller.state.busy) return;
       const provider = searchProvider(target.value);
-      if (!provider) return;
+      if (!provider || !controller.availableBulkProviders().includes(provider)) return;
       controller.state.provider = provider;
       controller.state.error = "";
       render();
@@ -274,8 +288,9 @@ export function mountApp(
     } else if (target instanceof HTMLSelectElement && target.id === "openai-auth-mode") {
       if (controller.state.busy) return;
       if (target.value !== "api" && target.value !== "chatgpt") return;
+      if (target.value === controller.state.openaiAuthMode) return;
       controller.state.openaiAuthMode = target.value;
-      render();
+      void controller.saveOpenAiSettings();
     } else if (target instanceof HTMLSelectElement && target.id === "chatgpt-profile") {
       void controller.selectChatGptProfile(target.value);
     } else if (target instanceof HTMLInputElement && target.dataset.tagId) {
@@ -309,14 +324,6 @@ export function mountApp(
         break;
       case "search-images":
         void controller.searchImages();
-        break;
-      case "save-key": {
-        const provider = searchProvider(form.dataset.provider);
-        if (provider) void controller.saveKey(provider);
-        break;
-      }
-      case "save-openai-settings":
-        void controller.saveOpenAiSettings();
         break;
     }
   });
@@ -511,6 +518,9 @@ export function mountApp(
         if (candidate) void controller.changeImage(candidate);
         break;
       }
+      case "test-search-connection":
+        if (provider) void controller.testSearchConnection(provider);
+        break;
       case "remove-key":
         if (provider) void controller.saveKey(provider, true);
         break;
@@ -577,6 +587,7 @@ const root = document.querySelector<HTMLElement>("#app");
 if (root) {
   if (isTauri()) {
     const controller = mountApp(root, api);
+    window.addEventListener("blur", () => void controller.flushSettings());
     void controller.initialize();
   } else
     root.innerHTML = `<main class="startup"><h1>Mizu Pairrank</h1><p>${t("デスクトップアプリで起動してください。")}</p><code>npm run tauri dev</code></main>`;

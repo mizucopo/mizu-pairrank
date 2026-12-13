@@ -21,6 +21,12 @@ use crate::credentials::{CredentialKind, CredentialStore, SystemCredentials, Sys
 use crate::models::ImageAsset;
 use crate::openai::{OpenAiAuthMode, OpenAiClient};
 
+mod verification;
+pub(crate) use verification::{
+    CONNECTION_CHANGED, ExpectedOpenAi, invalidate_chatgpt_verification, is_connection_error,
+};
+use verification::{Connection, Probe};
+
 const MAX_IMAGE_BYTES: usize = 20 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_PIXELS: u64 = 32_000_000;
@@ -46,6 +52,7 @@ pub enum SearchProvider {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchSettings {
+    pub verified_providers: Vec<SearchProvider>,
     pub brave_configured: bool,
     pub ollama_configured: bool,
     pub openai_configured: bool,
@@ -124,6 +131,15 @@ trait ImageTransport: Send + Sync {
         key: &'a str,
         query: &'a str,
     ) -> NetworkFuture<'a, Vec<u8>>;
+    fn search_openai<'a>(
+        &'a self,
+        client: OpenAiClient,
+        query: &'a str,
+        settings: &'a crate::openai::OpenAiSettings,
+        secret: &'a str,
+    ) -> NetworkFuture<'a, Vec<CandidateSeed>> {
+        Box::pin(async move { client.search_authorized(query, settings, secret).await })
+    }
     fn fetch<'a>(&'a self, url: &'a str, limit: usize) -> NetworkFuture<'a, Resource>;
     fn fetch_auto<'a>(
         &'a self,
@@ -711,25 +727,33 @@ impl ImageService {
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             let mut errors = HashMap::new();
-            let mut configured = |provider| match credentials.get(CredentialKind::ApiKey(provider))
-            {
-                Ok(key) => key.is_some(),
-                Err(error) => {
-                    errors.insert(provider, error);
-                    false
+            let mut verified_providers = Vec::new();
+            let mut configured = |provider, settings: Option<&crate::openai::OpenAiSettings>| {
+                let key = match credentials.get(CredentialKind::ApiKey(provider)) {
+                    Ok(Some(key)) if !key.trim().is_empty() => key,
+                    Ok(_) => return false,
+                    Err(error) => {
+                        errors.insert(provider, error);
+                        return false;
+                    }
+                };
+                match verification::verified_marker(credentials.as_ref(), provider, settings, &key)
+                {
+                    Ok(Some(_)) => verified_providers.push(provider),
+                    Ok(None) => {}
+                    Err(error) => {
+                        errors.insert(provider, error);
+                    }
                 }
+                true
             };
-            let brave_configured = configured(SearchProvider::Brave);
-            let ollama_configured = configured(SearchProvider::Ollama);
+            let brave_configured = configured(SearchProvider::Brave, None);
+            let ollama_configured = configured(SearchProvider::Ollama, None);
             let openai_settings = crate::openai::read_settings(credentials.as_ref());
-            let openai_api_configured = if openai_settings
-                .as_ref()
-                .is_ok_and(|settings| settings.auth_mode == OpenAiAuthMode::Api)
-            {
-                configured(SearchProvider::Openai)
-            } else {
-                false
-            };
+            let openai_api_configured = openai_settings.as_ref().is_ok_and(|settings| {
+                settings.auth_mode == OpenAiAuthMode::Api
+                    && configured(SearchProvider::Openai, Some(settings))
+            });
             let (openai, openai_readable) = match openai_settings {
                 Ok(settings) => (settings, true),
                 Err(error) => {
@@ -751,7 +775,25 @@ impl ImageService {
                     OpenAiAuthMode::Api => openai_api_configured,
                     OpenAiAuthMode::Chatgpt => chatgpt.connected && chatgpt.sharing,
                 };
+            if openai_configured
+                && openai.auth_mode == OpenAiAuthMode::Chatgpt
+                && let Some(profile) = &chatgpt.active_profile
+            {
+                match verification::verified_marker(
+                    credentials.as_ref(),
+                    SearchProvider::Openai,
+                    Some(&openai),
+                    profile,
+                ) {
+                    Ok(Some(_)) => verified_providers.push(SearchProvider::Openai),
+                    Ok(None) => {}
+                    Err(error) => {
+                        errors.insert(SearchProvider::Openai, error);
+                    }
+                }
+            }
             Ok(SearchSettings {
+                verified_providers,
                 brave_configured,
                 ollama_configured,
                 openai_configured,
@@ -810,10 +852,12 @@ impl ImageService {
         let credentials = self.credentials.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let _guard = credentials.lock_search(provider)?;
+            verification::invalidate(credentials.as_ref(), provider, Some(OpenAiAuthMode::Api))?;
             credentials.set(CredentialKind::ApiKey(provider), &key)
         })
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|_| "資格情報をOSの資格情報ストアに保存できませんでした。".to_owned())?
     }
 
     pub(crate) async fn openai_models(&self) -> Result<Vec<String>, String> {
@@ -849,6 +893,12 @@ impl ImageService {
         let credentials = self.credentials.clone();
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
+            let _guard = credentials.lock_search(SearchProvider::Openai)?;
+            if !crate::openai::read_settings(credentials.as_ref())
+                .is_ok_and(|prior| prior.model == model && prior.auth_mode == auth_mode)
+            {
+                verification::invalidate(credentials.as_ref(), SearchProvider::Openai, None)?;
+            }
             crate::openai::write_settings(credentials.as_ref(), model, auth_mode)
         })
         .await
@@ -966,25 +1016,95 @@ impl ImageService {
             self.search_slots.clone().try_acquire_owned().map_err(|_| {
                 "画像検索が実行中です。少し待ってから再試行してください。".to_owned()
             })?;
-        if provider == SearchProvider::Openai {
-            let search = Arc::new(search);
-            let seeds = OpenAiClient::new_with_capacity(self.credentials.clone(), search.clone())
-                .search(query)
-                .await?;
-            let search = Arc::try_unwrap(search)
-                .map_err(|_| "OpenAIの認証情報の取得が実行中です。".to_owned())?;
-            return Ok((seeds, search));
-        }
         let credentials = self.credentials.clone();
-        let (key, _search) = tokio::task::spawn_blocking(move || {
-            (credentials.get(CredentialKind::ApiKey(provider)), search)
+        let (connection, search) = tokio::task::spawn_blocking(move || {
+            (Connection::verified(credentials.as_ref(), provider), search)
         })
         .await
-        .map_err(|_| "APIキーを取得できませんでした。".to_owned())?;
-        let key = crate::credentials::require_api_key(key)?;
-        let payload = self.transport.search(provider, &key, query).await?;
-        let seeds = parse_search_response(provider, &payload)?;
-        Ok((seeds, _search))
+        .map_err(|_| "検索設定を取得できませんでした。".to_owned())?;
+        let search = Arc::new(search);
+        let (connection, marker) = connection?;
+        let seeds = match self
+            .request_seeds(connection, query, search.clone(), &marker)
+            .await
+        {
+            Err(error) if is_connection_error(&error) => {
+                let credentials = self.credentials.clone();
+                // Preserve the original reason if the keyring itself becomes unavailable.
+                let _ = tokio::task::spawn_blocking(move || {
+                    let _permit = search;
+                    verification::reject(credentials.as_ref(), provider, &marker)
+                })
+                .await;
+                return Err(error);
+            }
+            result => result?,
+        };
+        let search = Arc::try_unwrap(search)
+            .map_err(|_| "OpenAIの認証情報の取得が実行中です。".to_owned())?;
+        Ok((seeds, search))
+    }
+
+    pub(crate) async fn test_connection(
+        &self,
+        provider: SearchProvider,
+        expected: Option<ExpectedOpenAi>,
+    ) -> Result<(), String> {
+        let credentials = self.credentials.clone();
+        let (probe, connection) = tokio::task::spawn_blocking(move || {
+            Probe::begin(credentials.as_ref(), provider, expected)
+        })
+        .await
+        .map_err(|_| "検索設定を取得できませんでした。".to_owned())??;
+        let result = match self.search_slots.clone().try_acquire_owned() {
+            Ok(search) => self
+                .request_seeds(connection, "猫", Arc::new(search), &probe.pending)
+                .await
+                .map(|_| ())
+                .map_err(verification::probe_error),
+            Err(_) => Err("画像検索が実行中です。少し待ってから再試行してください。".to_owned()),
+        };
+        let credentials = self.credentials.clone();
+        tokio::task::spawn_blocking(move || probe.finish(credentials.as_ref(), result))
+            .await
+            .map_err(|_| "疎通テストの結果を保存できませんでした。".to_owned())?
+    }
+
+    async fn request_seeds(
+        &self,
+        connection: Connection,
+        query: &str,
+        search: Arc<OwnedSemaphorePermit>,
+        marker: &str,
+    ) -> Result<Vec<CandidateSeed>, String> {
+        if let Some(settings) = connection.openai {
+            let secret = match settings.auth_mode {
+                OpenAiAuthMode::Api => connection.identity,
+                OpenAiAuthMode::Chatgpt => {
+                    self.chatgpt()
+                        .with_capacity(search.clone())
+                        .access_token_for(Some(crate::chatgpt::ExpectedSession {
+                            profile_id: connection.identity,
+                            verification: marker.to_owned(),
+                        }))
+                        .await?
+                }
+            };
+            return self
+                .transport
+                .search_openai(
+                    OpenAiClient::new_with_capacity(self.credentials.clone(), search),
+                    query,
+                    &settings,
+                    &secret,
+                )
+                .await;
+        }
+        let payload = self
+            .transport
+            .search(connection.provider, &connection.identity, query)
+            .await?;
+        parse_search_response(connection.provider, &payload)
     }
 
     async fn prepare_candidates(
@@ -1675,6 +1795,7 @@ mod tests {
     use super::*;
     use std::collections::HashMap;
     use std::sync::Mutex;
+    mod connection;
 
     #[tokio::test]
     async fn cancelled_dns_lookups_keep_capacity_until_the_native_worker_finishes() {
@@ -3071,6 +3192,18 @@ mod tests {
         (directory, service, transport)
     }
 
+    // Establish an already verified credential without using the transport
+    // whose ordering, failure or capacity is under test.
+    async fn verified_test_key(service: &ImageService, provider: SearchProvider) {
+        service
+            .set_api_key(provider, "test-key".into())
+            .await
+            .unwrap();
+        let store = service.credentials.as_ref();
+        let (probe, _) = Probe::begin(store, provider, None).unwrap();
+        probe.finish(store, Ok(())).unwrap();
+    }
+
     #[tokio::test]
     async fn auto_import_uses_search_order_and_falls_back_after_full_image_failure() {
         let response = br#"{"results":[
@@ -3084,10 +3217,7 @@ mod tests {
                 resource("https://example.com/second.png", png(4, 3)),
             ],
         );
-        service
-            .credentials
-            .set(CredentialKind::ApiKey(SearchProvider::Brave), "test-key")
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         let image = service
             .auto_import(SearchProvider::Brave, "sample item".into())
             .await
@@ -3124,10 +3254,7 @@ mod tests {
                 resource("https://example.com/second.png", png(2, 2)),
             ],
         );
-        service
-            .credentials
-            .set(CredentialKind::ApiKey(SearchProvider::Brave), "test-key")
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         *transport.fetch_delay.lock().unwrap() = Duration::from_millis(200);
         let outcome = tokio::time::timeout(
             Duration::from_millis(500),
@@ -3196,10 +3323,7 @@ mod tests {
                 .is_none()
         );
         assert!(transport.searches.lock().unwrap().is_empty());
-        service
-            .credentials
-            .set(CredentialKind::ApiKey(SearchProvider::Brave), "test-key")
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         assert_eq!(
             service
                 .auto_import(SearchProvider::Brave, "valid".into())
@@ -3226,10 +3350,7 @@ mod tests {
                 resource("https://example.com/image.png", png(3, 3)),
             ],
         );
-        service
-            .credentials
-            .set(CredentialKind::ApiKey(SearchProvider::Ollama), "test-key")
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Ollama).await;
         let image = service
             .auto_import(SearchProvider::Ollama, "item".into())
             .await
@@ -3255,10 +3376,7 @@ mod tests {
             Ok(br#"{"results":[{"url":"https://example.com/page","properties":{"url":"https://example.com/image.png"}}]}"#.to_vec()),
             vec![resource("https://example.com/image.png", png(2, 2))],
         );
-        service
-            .credentials
-            .set(CredentialKind::ApiKey(SearchProvider::Brave), "test-key")
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         let gate = service.decode_gate.clone();
         assert!(
             std::thread::spawn(move || {
@@ -3318,10 +3436,7 @@ mod tests {
         let (_directory, mut service, _) = service(Ok(Vec::new()), vec![]);
         let fetches = Arc::new(AtomicUsize::new(0));
         service.transport = Arc::new(BusyTransport(fetches.clone()));
-        service
-            .credentials
-            .set(CredentialKind::ApiKey(SearchProvider::Brave), "test-key")
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         let error = service
             .auto_import(SearchProvider::Brave, "item".into())
             .await
@@ -3353,6 +3468,11 @@ mod tests {
                 }
                 if kind == CredentialKind::ApiKey(SearchProvider::Openai) {
                     return Err("mock API-key read denied".into());
+                }
+                if let CredentialKind::SearchVerification(provider) = kind {
+                    return Ok(Some(verification::verified_key_marker(
+                        provider, "test-key",
+                    )));
                 }
                 Ok(Some("test-key".into()))
             }
@@ -3583,6 +3703,11 @@ mod tests {
                     CredentialKind::ApiKey(SearchProvider::Brave | SearchProvider::Ollama)
                 ) {
                     Ok(Some("healthy-secret".into()))
+                } else if let CredentialKind::SearchVerification(provider) = provider {
+                    Ok(Some(verification::verified_key_marker(
+                        provider,
+                        "healthy-secret",
+                    )))
                 } else {
                     Ok(None)
                 }
@@ -3650,6 +3775,10 @@ mod tests {
             ] {
                 keys.set(CredentialKind::ApiKey(provider), "healthy-secret")
                     .unwrap();
+                if provider != SearchProvider::Openai {
+                    let (probe, _) = Probe::begin(&keys, provider, None).unwrap();
+                    probe.finish(&keys, Ok(())).unwrap();
+                }
             }
             let credentials = Arc::new(BrokenOpenAiSettings { denied, keys });
             service.credentials = credentials.clone();
@@ -4114,10 +4243,7 @@ mod tests {
                 resource("https://example.com/second.png", png(8, 4)),
             ],
         );
-        service
-            .set_api_key(SearchProvider::Brave, "test-key".to_owned())
-            .await
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         let results = service
             .search(SearchProvider::Brave, "  猫  ".to_owned())
             .await
@@ -4156,10 +4282,7 @@ mod tests {
             resource("https://example.com/first.png", png(2, 2)),
             resource("https://example.com/second.png", png(2, 2)),
         ]);
-        service
-            .set_api_key(SearchProvider::Ollama, "test-key".to_owned())
-            .await
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Ollama).await;
         let results = service
             .search(SearchProvider::Ollama, "猫".to_owned())
             .await
@@ -4179,10 +4302,7 @@ mod tests {
                 .unwrap_err()
                 .contains("APIキー")
         );
-        service
-            .set_api_key(SearchProvider::Ollama, "test-key".to_owned())
-            .await
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Ollama).await;
         assert!(
             service
                 .search(SearchProvider::Ollama, " ".to_owned())
@@ -4485,10 +4605,7 @@ mod tests {
             started,
             release: release.clone(),
         });
-        service
-            .set_api_key(SearchProvider::Brave, "test-key".into())
-            .await
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         let service = Arc::new(service);
         let mut pending = Vec::new();
         for _ in 0..2 {
@@ -4574,10 +4691,7 @@ mod tests {
             bytes: png(4, 2),
             fetched,
         });
-        service
-            .set_api_key(SearchProvider::Brave, "test-key".into())
-            .await
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         let source = directory.path().join("source.png");
         std::fs::write(&source, png(4, 2)).unwrap();
         let gate = service.decode_gate.clone();
@@ -4668,10 +4782,7 @@ mod tests {
             Ok(response),
             urls.iter().map(|url| resource(url, png(4, 2))).collect(),
         );
-        service
-            .set_api_key(SearchProvider::Brave, "test-key".into())
-            .await
-            .unwrap();
+        verified_test_key(&service, SearchProvider::Brave).await;
         let gate = service.decode_gate.clone();
         let (occupied, occupied_rx) = std::sync::mpsc::channel();
         let (release, release_rx) = std::sync::mpsc::channel();

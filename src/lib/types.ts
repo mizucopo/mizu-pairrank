@@ -54,7 +54,10 @@ export type ChatGptProfile = {
   connected: boolean;
   sharing: boolean;
 };
+export class SearchConnectionError extends Error {}
+
 export type SearchSettings = {
+  verifiedProviders: SearchProvider[];
   braveConfigured: boolean;
   ollamaConfigured: boolean;
   openaiConfigured: boolean;
@@ -105,6 +108,10 @@ export type AppApi = {
   answer: (pair: PairProposal, preference: Preference) => Promise<ListState>;
   undoAnswer: (listId: number, expectedRevision: number) => Promise<ListState>;
   searchSettings: () => Promise<SearchSettings>;
+  testSearchConnection: (
+    provider: SearchProvider,
+    expectedOpenai: { model: string; authMode: OpenAiAuthMode; profileId: string | null } | null,
+  ) => Promise<void>;
   setApiKey: (provider: SearchProvider, key: string) => Promise<void>;
   saveOpenAiSettings: (model: string, authMode: OpenAiAuthMode) => Promise<void>;
   openAiModels: () => Promise<string[]>;

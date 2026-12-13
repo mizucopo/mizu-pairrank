@@ -56,11 +56,17 @@ pub(crate) struct ChatGptProfile {
 
 pub(crate) fn read_status(credentials: &dyn CredentialStore) -> Result<ChatGptStatus, String> {
     let _process = credentials.lock_session()?;
+    read_status_locked(credentials)
+}
+
+pub(crate) fn read_status_locked(
+    credentials: &dyn CredentialStore,
+) -> Result<ChatGptStatus, String> {
     let registry = load_registry_record(credentials)?;
     let session = registry.active();
     Ok(ChatGptStatus {
         connected: session.is_some_and(Session::connected),
-        sharing: session.is_some_and(Session::sharing),
+        sharing: session.is_some_and(Session::can_use_plan),
         account: session.and_then(|session| session.email.clone()),
         profiles: registry
             .profiles
@@ -69,7 +75,7 @@ pub(crate) fn read_status(credentials: &dyn CredentialStore) -> Result<ChatGptSt
                 id: session.id.clone(),
                 account: session.email.clone(),
                 connected: session.connected(),
-                sharing: session.sharing(),
+                sharing: session.can_use_plan(),
             })
             .collect(),
         active_profile: registry.active_profile,
@@ -187,6 +193,12 @@ impl Session {
             && self.scopes.iter().any(|scope| scope == PLAN_SCOPE)
     }
 
+    fn can_use_plan(&self) -> bool {
+        self.sharing()
+            && (nonempty(self.refresh_token.as_deref()).is_some()
+                || now().is_ok_and(|time| self.expires_at > time.saturating_add(60)))
+    }
+
     fn clear_tokens(&mut self) {
         self.id_token = None;
         self.access_token = None;
@@ -278,6 +290,11 @@ struct Callback {
 struct SessionGuard {
     _local: OwnedMutexGuard<()>,
     _process: CredentialSessionLock,
+}
+
+pub(crate) struct ExpectedSession {
+    pub profile_id: String,
+    pub verification: String,
 }
 
 #[derive(Clone)]
@@ -472,19 +489,21 @@ impl ChatGptClient {
             registry.active_profile = Some(session.id.clone());
             registry.profiles.push(session);
         }
-        let _guard = self.save_registry_async(guard, &registry).await?;
+        self.save_account_change(guard, &registry).await?;
         Ok(())
     }
 
     pub(crate) async fn select_profile(&self, id: String) -> Result<(), String> {
         let guard = self.acquire_guard(false).await?;
         let (guard, mut registry) = self.load_registry_async(guard).await?;
+        if registry.active_profile.as_ref() == Some(&id) {
+            return Ok(());
+        }
         if !registry.profiles.iter().any(|profile| profile.id == id) {
             return Err("選択したChatGPTアカウント登録がありません。".to_owned());
         }
         registry.active_profile = Some(id);
-        let _guard = self.save_registry_async(guard, &registry).await?;
-        Ok(())
+        self.save_account_change(guard, &registry).await
     }
 
     pub(crate) async fn disconnect(&self) -> Result<(), String> {
@@ -509,25 +528,77 @@ impl ChatGptClient {
             .active_mut()
             .expect("validated active profile")
             .clear_tokens();
-        let _guard = self.save_registry_async(guard, &registry).await?;
+        self.save_account_change(guard, &registry).await?;
         revocation.map_err(|_| "このアプリからサインアウトしましたが、ChatGPT側のセッション失効を確認できませんでした。ChatGPTの設定からアプリの接続を解除してください。".to_owned())
     }
 
+    // Explicit sign-in, switching and sign-out require a new plan check. Normal
+    // refreshes rotate tokens without changing the verified profile.
+    async fn save_account_change(
+        &self,
+        guard: SessionGuard,
+        registry: &Registry,
+    ) -> Result<(), String> {
+        let credentials = self.credentials.clone();
+        let registry = registry.clone();
+        serialized_blocking(guard, move || {
+            // A store can publish a registry but report a later cleanup error.
+            // Revoke verification first. Signing out must still clear tokens
+            // if the verification record itself cannot be removed.
+            let invalidation = crate::images::invalidate_chatgpt_verification(credentials.as_ref());
+            if invalidation.is_err() && registry.active().is_some_and(Session::connected) {
+                return invalidation;
+            }
+            save_registry_record(credentials.as_ref(), &registry)?;
+            invalidation
+        })
+        .await?;
+        Ok(())
+    }
+
     pub(crate) async fn access_token(&self) -> Result<String, String> {
+        self.access_token_for(None).await
+    }
+
+    pub(crate) async fn access_token_for(
+        &self,
+        expected: Option<ExpectedSession>,
+    ) -> Result<String, String> {
         // Rotating refresh tokens must be saved even when a requesting search is cancelled.
         let client = self.clone();
-        tokio::spawn(async move { client.access_token_locked().await })
+        tokio::spawn(async move { client.access_token_locked(expected).await })
             .await
             .map_err(|_| "ChatGPT接続の更新を完了できませんでした。".to_owned())?
     }
 
-    async fn access_token_locked(&self) -> Result<String, String> {
+    async fn access_token_locked(
+        &self,
+        expected: Option<ExpectedSession>,
+    ) -> Result<String, String> {
         let guard = self.acquire_guard(false).await?;
         let (guard, mut registry) = self.load_registry_async(guard).await?;
         let mut session = registry
             .active()
             .cloned()
             .ok_or_else(|| "先にChatGPTに接続してください。".to_owned())?;
+        let guard = if let Some(expected) = expected {
+            if session.id != expected.profile_id {
+                return Err(crate::images::CONNECTION_CHANGED.to_owned());
+            }
+            let credentials = self.credentials.clone();
+            let (guard, ()) = serialized_blocking(guard, move || {
+                let kind =
+                    CredentialKind::SearchVerification(crate::images::SearchProvider::Openai);
+                if credentials.get(kind)?.as_ref() != Some(&expected.verification) {
+                    return Err(crate::images::CONNECTION_CHANGED.to_owned());
+                }
+                Ok(())
+            })
+            .await?;
+            guard
+        } else {
+            guard
+        };
         if !session.sharing() {
             return Err("ChatGPTプランの使用が有効になっていません。プランの使用を許可して接続し直してください。".to_owned());
         }

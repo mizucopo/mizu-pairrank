@@ -3,8 +3,11 @@ import {
   stopBulkImageRegistration,
   type BulkImageRun,
 } from "./bulk-image-registration.js";
+import { SettingWrites, type Setting } from "./setting-writes.js";
+import { backendEn } from "./locales/backend-en.js";
 import { localizeBackendError } from "./backend-i18n.js";
 import { t } from "./i18n.js";
+import { SearchConnectionError } from "./types.js";
 import type {
   AppApi,
   ImageCandidate,
@@ -62,6 +65,10 @@ export type AppState = {
   tagDeletingId: number | null;
   settings: SearchSettings | null;
   checkedProviders: SearchProvider[];
+  testingProviders: SearchProvider[];
+  pendingSettings: Set<Setting>;
+  connectionErrors: Partial<Record<SearchProvider, string>>;
+  settingErrors: Partial<Record<Setting, string>>;
   bulkProvider: SearchProvider | null;
   bulkRun: BulkImageRun | null;
   candidates: ImageCandidate[];
@@ -100,6 +107,7 @@ const configuredField = {
 
 function initialSearchSettings(): SearchSettings {
   return {
+    verifiedProviders: [],
     braveConfigured: false,
     ollamaConfigured: false,
     openaiConfigured: false,
@@ -114,15 +122,68 @@ function initialSearchSettings(): SearchSettings {
   };
 }
 
-export function configuredSearchProviders(state: AppState): SearchProvider[] {
+function hasCredentials(state: AppState, provider: SearchProvider): boolean {
   const settings = state.settings;
-  if (!settings) return [];
+  return Boolean(
+    settings &&
+    state.checkedProviders.includes(provider) &&
+    settings[configuredField[provider]] &&
+    settings.errors?.[provider] === undefined &&
+    (provider !== "openai" ||
+      (settings.openaiAuthMode === state.openaiAuthMode &&
+        settings.openaiModel === state.drafts.openaiModel.trim() &&
+        (settings.openaiAuthMode === "api" ||
+          (settings.chatgptConnected && settings.chatgptSharing)))),
+  );
+}
+
+function hasSaveError(state: AppState, provider: SearchProvider): boolean {
+  if (provider !== "openai") return Boolean(state.settingErrors[provider]);
+  return Boolean(
+    state.settingErrors.model || (state.openaiAuthMode === "api" && state.settingErrors.openai),
+  );
+}
+
+export function canTestSearchConnection(state: AppState, provider: SearchProvider): boolean {
+  if (state.busy || state.testingProviders.includes(provider) || hasSaveError(state, provider))
+    return false;
+  if (provider === "openai") {
+    if (!state.drafts.openaiModel.trim()) return false;
+    if (state.openaiAuthMode === "chatgpt")
+      return Boolean(
+        state.settings?.chatgptConnected &&
+        state.settings.chatgptSharing &&
+        state.settings.errors?.openai === undefined,
+      );
+  }
+  if (state.pendingSettings.has(provider)) return Boolean(state.drafts[`${provider}Key`].trim());
+  return Boolean(
+    state.settings?.[configuredField[provider]] &&
+    state.settings.errors?.[provider] === undefined &&
+    (provider !== "openai" || state.settings.openaiAuthMode === "api"),
+  );
+}
+
+export function configuredSearchProviders(state: AppState): SearchProvider[] {
   return searchProviders.filter(
     (provider) =>
-      state.checkedProviders.includes(provider) &&
-      settings[configuredField[provider]] &&
-      settings.errors?.[provider] === undefined,
+      state.settings?.verifiedProviders.includes(provider) &&
+      hasCredentials(state, provider) &&
+      !state.testingProviders.includes(provider) &&
+      !state.connectionErrors[provider] &&
+      !state.pendingSettings.has(provider) &&
+      !hasSaveError(state, provider) &&
+      (provider !== "openai" || !state.pendingSettings.has("model")),
   );
+}
+
+// IPC and network diagnostics may contain submitted values. Only display fixed messages.
+function settingError(error: unknown, fallback: string): string {
+  const message = errorMessage(error);
+  if (message === "OpenAIのモデルIDを入力してください。") return t(message);
+  return Object.hasOwn(backendEn, message)
+    ? localizeBackendError(message)
+    : localizeBackendError(t(fallback));
 }
 
 function errorMessage(error: unknown): string {
@@ -156,6 +217,10 @@ export class AppController {
     tagDeletingId: null,
     settings: null,
     checkedProviders: [],
+    testingProviders: [],
+    pendingSettings: new Set(),
+    connectionErrors: {},
+    settingErrors: {},
     bulkProvider: null,
     bulkRun: null,
     candidates: [],
@@ -176,6 +241,21 @@ export class AppController {
     },
   };
 
+  private readonly tests = new Map<SearchProvider, symbol>();
+  private readonly writes = new SettingWrites(
+    (field) => (field === "model" ? this.writeOpenAiSettings() : this.writeKey(field)),
+    (field, error) => {
+      this.state.pendingSettings.delete(field);
+      if (error !== undefined)
+        this.state.settingErrors[field] = settingError(
+          error,
+          "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。",
+        );
+      this.changed();
+    },
+  );
+  private selectedSearchProvider = false;
+  private openAiKeySaved = false;
   private readRequest: symbol | null = null;
   private settingsRead: Promise<unknown> | null = null;
   private skippedPairs: { ids: ItemPair; remainingAnswers: number }[] = [];
@@ -341,7 +421,8 @@ export class AppController {
     const itemIds = list.items.filter((item) => !item.image).map((item) => item.id);
     if (!itemIds.length) return;
     await runBulkImageRegistration(this.state, itemIds, {
-      registerImage: (itemId) => this.api.autoRegisterImage(list.id, itemId, provider),
+      registerImage: (itemId) =>
+        this.runSearch(provider, () => this.api.autoRegisterImage(list.id, itemId, provider)),
       refreshList: async () => {
         const latest = await this.api
           .getList(list.id)
@@ -354,6 +435,8 @@ export class AppController {
 
   private async readSettings<T>(load: () => Promise<T>): Promise<T | null> {
     const request = this.readRequest;
+    const writes = this.writes.flush();
+    if (writes) await writes;
     // UI cancellation leaves the native worker holding the single settings-read slot.
     if (this.settingsRead) await this.settingsRead.catch(() => undefined);
     if (this.readRequest !== request) return null;
@@ -389,14 +472,13 @@ export class AppController {
         if (settings) {
           const firstLoad = this.state.settings === null;
           const previous = this.state.settings ?? initialSearchSettings();
-          this.acceptSettings(settings);
-          const accepted = this.state.settings;
-          if (accepted && (firstLoad || settings.errors?.openai === undefined)) {
+          if (firstLoad || settings.errors?.openai === undefined) {
             if (this.state.drafts.openaiModel === previous.openaiModel)
-              this.state.drafts.openaiModel = accepted.openaiModel;
+              this.state.drafts.openaiModel = settings.openaiModel;
             if (this.state.openaiAuthMode === previous.openaiAuthMode)
-              this.state.openaiAuthMode = accepted.openaiAuthMode;
+              this.state.openaiAuthMode = settings.openaiAuthMode;
           }
+          this.acceptSettings(settings);
         }
       },
     );
@@ -407,10 +489,26 @@ export class AppController {
     checked: SearchProvider[] = [...searchProviders],
   ): void {
     const settings = { ...current };
-    let hasErrors = false;
+    const previous = this.state.settings;
+    if (
+      previous &&
+      this.state.checkedProviders.includes("openai") &&
+      current.errors?.openai === undefined &&
+      (current.openaiAuthMode !== previous.openaiAuthMode ||
+        current.openaiModel !== previous.openaiModel ||
+        (current.openaiAuthMode === "chatgpt" &&
+          (current.chatgptActiveProfile !== previous.chatgptActiveProfile ||
+            current.chatgptAccount !== previous.chatgptAccount)))
+    ) {
+      this.invalidateConnection("openai");
+      settings.verifiedProviders = settings.verifiedProviders.filter(
+        (provider) => provider !== "openai",
+      );
+    }
+    if (current.openaiAuthMode === "api" && current.errors?.openai === undefined)
+      this.openAiKeySaved = current.openaiConfigured;
     for (const provider of searchProviders) {
       if (current.errors?.[provider] !== undefined) {
-        hasErrors = true;
         const field = configuredField[provider];
         settings[field] = this.state.settings?.[field] ?? false;
         if (provider === "openai" && this.state.settings) {
@@ -424,29 +522,28 @@ export class AppController {
         }
       }
     }
-    if (hasErrors && this.state.provider !== "openai") {
-      if (settings.braveConfigured && settings.errors?.brave === undefined)
-        settings.defaultProvider = "brave";
-      else if (settings.ollamaConfigured && settings.errors?.ollama === undefined)
-        settings.defaultProvider = "ollama";
-      else if (settings.openaiConfigured && settings.errors?.openai === undefined)
-        settings.defaultProvider = "openai";
-      else
-        settings.defaultProvider =
-          settings.ollamaConfigured && !settings.braveConfigured ? "ollama" : "brave";
-    }
     this.state.settings = settings;
     this.state.checkedProviders = searchProviders.filter(
       (provider) =>
         this.state.checkedProviders.includes(provider) ||
         (checked.includes(provider) && current.errors?.[provider] === undefined),
     );
-    if (this.state.provider !== "openai") this.state.provider = settings.defaultProvider;
-    if (this.state.modal?.kind === "bulk-image") {
-      const providers = this.availableBulkProviders();
-      if (providers.length === 1) this.state.bulkProvider = providers[0]!;
-      else if (!this.state.bulkProvider || !providers.includes(this.state.bulkProvider))
-        this.state.bulkProvider = null;
+    this.updateProviders();
+  }
+
+  private updateProviders(): void {
+    const providers = configuredSearchProviders(this.state);
+    // Choose an initial provider only once. A removed or failed selection
+    // requires an explicit new choice, even when only one alternative remains.
+    if (!this.selectedSearchProvider && providers.length) {
+      const preferred = this.state.settings!.defaultProvider;
+      this.state.provider = providers.includes(preferred) ? preferred : providers[0]!;
+      this.selectedSearchProvider = true;
+    }
+    if (this.state.modal?.kind === "bulk-image" && !this.state.bulkRun) {
+      if (this.state.bulkProvider) {
+        if (!providers.includes(this.state.bulkProvider)) this.state.bulkProvider = null;
+      } else if (providers.length === 1) this.state.bulkProvider = providers[0]!;
     }
   }
 
@@ -1074,6 +1171,19 @@ export class AppController {
     });
   }
 
+  private async runSearch<T>(provider: SearchProvider, action: () => Promise<T>): Promise<T> {
+    const settings = this.state.settings;
+    try {
+      return await action();
+    } catch (error) {
+      if (error instanceof SearchConnectionError && settings === this.state.settings) {
+        this.invalidateConnection(provider);
+        this.changed();
+      }
+      throw error;
+    }
+  }
+
   async searchImages(): Promise<void> {
     const query = this.state.drafts.query.trim();
     if (this.state.busy || this.state.modal?.kind !== "image") return;
@@ -1082,17 +1192,15 @@ export class AppController {
       this.changed();
       return;
     }
-    if (!this.availableBulkProviders().includes(this.state.provider)) {
-      this.state.error =
-        this.state.provider === "openai"
-          ? t("保存済みの接続状態を確認するか、検索設定で取得方法と認証を設定してください。")
-          : t("保存済みキーを確認するか、検索設定でAPIキーを登録してください。");
+    const provider = this.state.provider;
+    if (!this.availableBulkProviders().includes(provider)) {
+      this.state.error = t("疎通テストに成功した検索元を選択してください。");
       this.changed();
       return;
     }
     await this.performRead(
       "image",
-      () => this.api.searchImages(this.state.provider, query),
+      () => this.runSearch(provider, () => this.api.searchImages(provider, query)),
       (candidates) => {
         this.state.candidates = candidates;
         this.state.searched = true;
@@ -1155,61 +1263,147 @@ export class AppController {
     });
   }
 
-  async saveKey(provider: SearchProvider, remove = false): Promise<void> {
+  private invalidateConnection(provider: SearchProvider): void {
+    this.tests.delete(provider);
+    this.state.testingProviders = [...this.tests.keys()];
+    delete this.state.connectionErrors[provider];
+    const settings = this.state.settings;
+    if (settings?.verifiedProviders.includes(provider)) {
+      this.state.settings = {
+        ...settings,
+        verifiedProviders: settings.verifiedProviders.filter((entry) => entry !== provider),
+      };
+    }
+  }
+
+  private queueSetting(field: Setting, immediate: boolean): Promise<void> {
+    this.invalidateConnection(field === "model" ? "openai" : field);
+    this.state.pendingSettings.add(field);
+    delete this.state.settingErrors[field];
+    this.state.notice = "";
+    this.state.error = "";
+    const scheduled = this.writes.schedule(field, immediate);
+    this.changed();
+    return scheduled;
+  }
+
+  editSearchSetting(field: Setting, value: string): void {
+    if (this.state.view !== "settings" || this.state.modal || this.state.busy) return;
+    if (field === "model") this.state.drafts.openaiModel = value;
+    else this.state.drafts[`${field}Key` as const] = value;
+    void this.queueSetting(field, false);
+  }
+
+  flushSettings(): Promise<void> | null {
+    return this.writes.flush();
+  }
+
+  saveKey(provider: SearchProvider, remove = false): Promise<void> {
+    if (remove) this.state.drafts[`${provider}Key`] = "";
+    return this.queueSetting(provider, true);
+  }
+
+  private async writeKey(provider: SearchProvider): Promise<() => void> {
     const field = `${provider}Key` as const;
-    const key = remove ? "" : this.state.drafts[field].trim();
-    await this.perform(async () => {
-      if (!remove && !key) throw new Error(t("APIキーの形式が正しくありません。"));
-      await this.api.setApiKey(provider, key);
+    const draft = this.state.drafts[field];
+    const key = draft.trim();
+    if (draft && !key) throw new Error("APIキーの形式が正しくありません。");
+    await this.api.setApiKey(provider, key);
+    return () => {
       this.state.drafts[field] = "";
-      this.state.notice = remove ? t("APIキーを削除しました。") : t("APIキーを保存しました。");
-      const acknowledgesSearch =
-        provider !== "openai" || this.state.settings?.openaiAuthMode !== "chatgpt";
-      const configured = configuredField[provider];
+      if (provider === "openai") this.openAiKeySaved = Boolean(key);
+      if (provider === "openai" && this.state.settings?.openaiAuthMode === "chatgpt") return;
       const settings: SearchSettings = {
         ...initialSearchSettings(),
         ...this.state.settings,
-        [configured]:
-          provider === "openai" && this.state.settings?.openaiAuthMode === "chatgpt"
-            ? this.state.settings.openaiConfigured
-            : !remove,
+        [configuredField[provider]]: Boolean(key),
       };
-      if (settings.errors && acknowledgesSearch) {
+      if (settings.errors) {
         settings.errors = { ...settings.errors };
         delete settings.errors[provider];
       }
-      settings.defaultProvider =
-        searchProviders.find((candidate) => settings[configuredField[candidate]]) ?? "brave";
-      this.acceptSettings(settings, acknowledgesSearch ? [provider] : []);
-    });
+      this.acceptSettings(settings, [provider]);
+      if (!key && this.state.view === "settings") this.state.notice = t("APIキーを削除しました。");
+    };
   }
 
   async saveOpenAiSettings(): Promise<void> {
     if (this.state.view !== "settings" || this.state.modal) return;
+    await this.queueSetting("model", true);
+  }
+
+  private async writeOpenAiSettings(): Promise<() => void> {
     const model = this.state.drafts.openaiModel.trim();
     const authMode = this.state.openaiAuthMode;
-    await this.perform(async () => {
-      if (!model) throw new Error(t("OpenAIのモデルIDを入力してください。"));
-      await this.api.saveOpenAiSettings(model, authMode);
-      const previous = this.state.settings;
-      const settings = {
-        ...initialSearchSettings(),
-        ...previous,
-        openaiModel: model,
-        openaiAuthMode: authMode,
-      };
-      if (!previous || previous.openaiAuthMode !== authMode) {
+    if (!model) throw new Error("OpenAIのモデルIDを入力してください。");
+    await this.api.saveOpenAiSettings(model, authMode);
+    return () => {
+      const settings = { ...initialSearchSettings(), ...this.state.settings };
+      if (settings.openaiAuthMode !== authMode) {
         this.state.openaiModels = [];
         settings.openaiConfigured =
-          authMode === "chatgpt" && settings.chatgptConnected && settings.chatgptSharing;
-        this.state.checkedProviders = this.state.checkedProviders.filter(
-          (provider) => provider !== "openai",
-        );
+          authMode === "chatgpt"
+            ? settings.chatgptConnected && settings.chatgptSharing
+            : this.openAiKeySaved;
       }
-      this.state.settings = settings;
+      this.state.settings = { ...settings, openaiModel: model, openaiAuthMode: authMode };
       this.state.drafts.openaiModel = model;
-      this.state.notice = t("OpenAIの取得方法とモデルIDを保存しました。次の検索に適用されます。");
-    });
+    };
+  }
+
+  async testSearchConnection(provider: SearchProvider): Promise<void> {
+    if (
+      this.state.view !== "settings" ||
+      this.state.modal ||
+      !canTestSearchConnection(this.state, provider)
+    )
+      return;
+    this.invalidateConnection(provider);
+    const request = Symbol();
+    this.tests.set(provider, request);
+    this.state.testingProviders = [...this.tests.keys()];
+    this.changed();
+    try {
+      const writes = this.writes.flush();
+      if (writes) await writes;
+      if (
+        this.tests.get(provider) !== request ||
+        !hasCredentials(this.state, provider) ||
+        hasSaveError(this.state, provider)
+      )
+        return;
+      const settings = this.state.settings!;
+      await this.api.testSearchConnection(
+        provider,
+        provider === "openai"
+          ? {
+              model: settings.openaiModel,
+              authMode: settings.openaiAuthMode,
+              profileId:
+                settings.openaiAuthMode === "chatgpt" ? settings.chatgptActiveProfile : null,
+            }
+          : null,
+      );
+      if (this.tests.get(provider) !== request) return;
+      const current = this.state.settings!;
+      this.state.settings = {
+        ...current,
+        verifiedProviders: [...new Set([...current.verifiedProviders, provider])],
+      };
+    } catch (error) {
+      if (this.tests.get(provider) === request)
+        this.state.connectionErrors[provider] = settingError(
+          error,
+          "疎通テストに失敗しました。通信状態や接続設定を確認してください。",
+        );
+    } finally {
+      if (this.tests.get(provider) === request) {
+        this.tests.delete(provider);
+        this.state.testingProviders = [...this.tests.keys()];
+        this.updateProviders();
+        this.changed();
+      }
+    }
   }
 
   editImageSearchSettings(): void {
@@ -1269,6 +1463,9 @@ export class AppController {
   async connectChatGpt(newAccount = false): Promise<void> {
     if (this.state.view !== "settings" || this.state.modal) return;
     await this.perform(async () => {
+      const writes = this.writes.flush();
+      if (writes) await writes;
+      this.invalidateConnection("openai");
       this.state.openaiModels = [];
       let failure: string | null = null;
       try {
@@ -1290,6 +1487,9 @@ export class AppController {
     )
       return;
     await this.perform(async () => {
+      const writes = this.writes.flush();
+      if (writes) await writes;
+      this.invalidateConnection("openai");
       this.state.openaiModels = [];
       let failure: string | null = null;
       try {
@@ -1343,6 +1543,9 @@ export class AppController {
   async disconnectChatGpt(): Promise<void> {
     if (this.state.view !== "settings" || this.state.modal) return;
     await this.perform(async () => {
+      const writes = this.writes.flush();
+      if (writes) await writes;
+      this.invalidateConnection("openai");
       this.state.openaiModels = [];
       let failure: string | null = null;
       try {
