@@ -283,7 +283,7 @@ export function mountApp(
     } else if (target instanceof HTMLInputElement && target.id === "export-include-images") {
       controller.setExportIncludeImages(target.checked);
     } else if (target instanceof HTMLSelectElement && target.id === "report-format") {
-      if (target.value === "html" || target.value === "pdf")
+      if (target.value === "html" || target.value === "pdf" || target.value === "markdown")
         controller.setReportFormat(target.value);
     }
   });

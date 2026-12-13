@@ -5,7 +5,13 @@ import pdfMake from "pdfmake/build/pdfmake";
 import { decodePDFRawStream, PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
 import { describe, expect, it, vi } from "vitest";
 
-import { createReport, matchingItems, reportHtml, reportPdf } from "../../src/lib/report.js";
+import {
+  createReport,
+  matchingItems,
+  reportHtml,
+  reportMarkdown,
+  reportPdf,
+} from "../../src/lib/report.js";
 import type { Item, ListState } from "../../src/lib/types.js";
 import { withWebWorkers } from "../helpers/web-workers.js";
 
@@ -234,6 +240,64 @@ describe("report projection and HTML", () => {
     const document = htmlDocument(reportHtml(createReport(state, "tier", [])));
     expect(document.querySelectorAll(".tier-items li")).toHaveLength(90);
     expect(document.querySelector(".tier-items .name")?.textContent).toBe(state.items[0]!.name);
+  });
+});
+
+describe("Markdown reports", () => {
+  it("includes only the filtered ranking, full-list tiers and each item's own tags", () => {
+    const state = list([
+      item(8, 50, [10]),
+      item(42, 40, [10, 20]),
+      item(3, 40, [10, 20, 30]),
+      item(9, 0, [20]),
+    ]);
+    state.tags.push({ id: 30, listId: 77, name: "秋" });
+    state.items[1]!.name = "いちご";
+    state.items[2]!.name = "りんご🍎";
+    const report = createReport(state, "ranking", [20, 10], { "42": png });
+    expect(reportMarkdown(report)).toBe(
+      "# 私の好きなもの\n\n絞り込み: 果物・赤色（すべて一致）\n\n## ランキング\n\n" +
+        "- 1位: いちご（Tier A、タグ: 果物・赤色）\n" +
+        "- 2位: りんご🍎（Tier A、タグ: 果物・赤色・秋）\n",
+    );
+  });
+
+  it("keeps S through D and the displayed order and ranks within each tier", () => {
+    const state = list([item(9, 50), item(8, 30, [10]), item(5, 30), item(2, 0)]);
+    const markdown = reportMarkdown(createReport(state, "tier", []));
+    expect(markdown).toContain("絞り込み: なし\n\n## Tier 表");
+    expect(markdown.split("\n").filter((line) => /^(### |- |項目なし)/.test(line))).toEqual([
+      "### S",
+      "- 1位: 日本語の項目009（Tier S、タグ: なし）",
+      "### A",
+      "項目なし",
+      "### B",
+      "- 2位: 日本語の項目008（Tier B、タグ: 果物）",
+      "- 3位: 日本語の項目005（Tier B、タグ: なし）",
+      "### C",
+      "項目なし",
+      "### D",
+      "- 4位: 日本語の項目002（Tier D、タグ: なし）",
+    ]);
+  });
+
+  it("keeps Markdown and HTML syntax in names and tags literal and on one line", () => {
+    const state = list([item(1, 25, [10])]);
+    state.name = "好きな #ゲーム\r\n## 見出し";
+    state.tags[0]!.name = "*探索* &amp; <b>";
+    state.items[0]!.name = "星\\![画像](url)\u2028~月~ | 旅";
+    const markdown = reportMarkdown(createReport(state, "ranking", [10]));
+    expect(markdown).toContain(String.raw`# 好きな \#ゲーム \#\# 見出し`);
+    expect(markdown).toContain(String.raw`絞り込み: \*探索\* \&amp\; \<b\>`);
+    expect(markdown).toContain(String.raw`星\\\!\[画像\]\(url\) \~月\~ \| 旅`);
+    expect(markdown).toContain(String.raw`タグ: \*探索\* \&amp\; \<b\>`);
+  });
+
+  it("reports an empty filter result without falling back to the full list", () => {
+    const markdown = reportMarkdown(createReport(list([item(1)]), "tier", [10]));
+    expect(markdown).toContain("絞り込み: 果物");
+    expect(markdown).toContain("選択したタグをすべて持つ項目はありません。");
+    expect(markdown).not.toContain("日本語の項目");
   });
 });
 

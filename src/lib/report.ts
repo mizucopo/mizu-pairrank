@@ -8,6 +8,8 @@ import type { Item, ListState, ReportView } from "./types.js";
 export type ReportEntry = {
   name: string;
   rank: number;
+  tier: TierRow["label"];
+  tagNames: string[];
   image: string | null;
   mu: number;
   sigma: number;
@@ -45,12 +47,20 @@ export function createReport(
   selectedTagIds: readonly number[],
   images: Readonly<Record<string, string>> = {},
 ): Report {
+  // Classification always uses the full list's range, then applies the visible filter.
+  const rows = tierRows(list.items);
+  const tierByItem = new Map<Item, TierRow["label"]>();
+  for (const { label, entries } of rows)
+    for (const { item } of entries) tierByItem.set(item, label);
+  const tagNames = new Map(list.tags.map((tag) => [tag.id, tag.name]));
   const visible = matchingItems(list.items, selectedTagIds);
   const entries = visible.map((item, index): ReportEntry => {
     const image = images[String(item.id)];
     return {
       name: item.name,
       rank: index + 1,
+      tier: tierByItem.get(item)!,
+      tagNames: item.tagIds.flatMap((id) => tagNames.get(id) ?? []),
       // Export only native PNG data; local references and source URLs never enter a report.
       image: image && /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(image) ? image : null,
       mu: item.rating.mu,
@@ -58,7 +68,6 @@ export function createReport(
       comparisonCount: item.comparisonCount,
     };
   });
-  const byId = new Map(visible.map((item, index) => [item.id, entries[index]!]));
   return {
     title: list.name,
     comparisonCount: list.comparisonCount,
@@ -69,15 +78,64 @@ export function createReport(
       .filter((tag) => selectedTagIds.includes(tag.id))
       .map((tag) => tag.name),
     entries,
-    // Classification always uses the full list's range, then applies the visible filter.
-    tiers: tierRows(list.items).map(({ label, entries: tierEntries }) => ({
+    tiers: rows.map(({ label }) => ({
       label,
-      entries: tierEntries.flatMap(({ item }) => {
-        const entry = byId.get(item.id);
-        return entry ? [entry] : [];
-      }),
+      entries: entries.filter((entry) => entry.tier === label),
     })),
   };
+}
+
+function markdownText(text: string): string {
+  // Keep each value on one line and backslash-escape CommonMark's ASCII punctuation.
+  return text.replace(/\r\n|[\r\n\u2028\u2029]/g, " ").replace(/[!-/:-@[-`{-~]/g, "\\$&");
+}
+
+function markdownTags(names: string[]): string {
+  return names.length
+    ? names.map(markdownText).join(getLocale() === "ja" ? "・" : ", ")
+    : t("なし");
+}
+
+function markdownItem(entry: ReportEntry): string {
+  return (
+    "- " +
+    t("{rank}位: {name}（Tier {tier}、タグ: {tags}）", {
+      rank: entry.rank,
+      name: markdownText(entry.name),
+      tier: entry.tier,
+      tags: markdownTags(entry.tagNames),
+    })
+  );
+}
+
+export function reportMarkdown(report: Report): string {
+  const filter = t(
+    report.selectedTagNames.length > 1 ? "絞り込み: {tags}（すべて一致）" : "絞り込み: {tags}",
+    { tags: markdownTags(report.selectedTagNames) },
+  );
+  const blocks = [
+    `# ${markdownText(report.title)}`,
+    filter,
+    `## ${t(report.view === "ranking" ? "ランキング" : "Tier 表")}`,
+  ];
+  if (!report.matchingCount) {
+    blocks.push(
+      t(
+        report.selectedTagNames.length
+          ? "選択したタグをすべて持つ項目はありません。"
+          : "項目はありません。",
+      ),
+    );
+  } else if (report.view === "ranking") {
+    blocks.push(report.entries.map(markdownItem).join("\n"));
+  } else {
+    for (const { label, entries } of report.tiers)
+      blocks.push(
+        `### ${label}`,
+        entries.length ? entries.map(markdownItem).join("\n") : t("項目なし"),
+      );
+  }
+  return blocks.join("\n\n") + "\n";
 }
 
 const e = escapeHtml;
