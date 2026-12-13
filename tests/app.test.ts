@@ -8,6 +8,7 @@ import { initializeLanguage, languageStorageKey } from "../src/lib/i18n.js";
 import type { AppController } from "../src/lib/controller.js";
 import type {
   AppApi,
+  SearchProvider,
   ImageCandidate,
   ListState,
   PairProposal,
@@ -16,6 +17,7 @@ import type {
 } from "../src/lib/types.js";
 
 const openAiSettings = {
+  verifiedProviders: [] as SearchProvider[],
   openaiConfigured: false,
   openaiModel: "gpt-6-luna",
   openaiAuthMode: "api" as const,
@@ -98,8 +100,11 @@ function setup(
     }),
     undoAnswer: vi.fn<AppApi["undoAnswer"]>().mockResolvedValue(state),
     searchSettings: vi.fn<AppApi["searchSettings"]>().mockResolvedValue(settings),
+    testSearchConnection: vi.fn<AppApi["testSearchConnection"]>().mockResolvedValue(undefined),
     setApiKey: vi.fn<AppApi["setApiKey"]>().mockResolvedValue(undefined),
-    saveOpenAiSettings: vi.fn<AppApi["saveOpenAiSettings"]>().mockResolvedValue(undefined),
+    saveOpenAiSettings: vi
+      .fn<AppApi["saveOpenAiSettings"]>()
+      .mockImplementation(async (model, mode) => [model ?? "gpt-6-luna", mode ?? "api"]),
     openAiModels: vi.fn<AppApi["openAiModels"]>().mockResolvedValue([]),
     connectChatGpt: vi.fn<AppApi["connectChatGpt"]>().mockResolvedValue(undefined),
     selectChatGptProfile: vi.fn<AppApi["selectChatGptProfile"]>().mockResolvedValue(undefined),
@@ -286,7 +291,13 @@ describe("desktop app interaction", () => {
     expect(api.searchSettings).not.toHaveBeenCalled();
     expect(root.textContent).toContain("APIキーを安全に保存・読み出す");
     expect(root.textContent).toContain("macOS");
-    expect(root.textContent).toContain("未確認");
+    expect(root.textContent).not.toContain("未確認");
+    expect(root.querySelector(".settings-card button[type=submit]")).toBeNull();
+    expect(
+      root.querySelectorAll(
+        ".settings-card button[aria-label=疎通テスト][title=疎通テスト]:disabled",
+      ),
+    ).toHaveLength(3);
     expect(button(root, '[data-action="check-search-settings"]').disabled).toBe(false);
     await controller.navigate("items");
     await click(root, controller, '[data-action="image"][data-id="10"]');
@@ -416,15 +427,11 @@ describe("desktop app interaction", () => {
     const { root, controller, api } = setup();
     await controller.initialize();
     await click(root, controller, '[data-view="settings"]');
-    expect(
-      [...root.querySelectorAll(".settings-card .badge")].map((badge) => badge.textContent),
-    ).toEqual(["未確認", "未確認", "未確認"]);
+    expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(0);
     expect(root.textContent).toContain("比較");
     api.searchSettings.mockRejectedValueOnce(new Error("ユーザーが確認をキャンセルしました"));
     await click(root, controller, '[data-action="check-search-settings"]');
-    expect(
-      [...root.querySelectorAll(".settings-card .badge")].map((badge) => badge.textContent),
-    ).toEqual(["確認できません", "確認できません", "確認できません"]);
+    expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(3);
     expect(button(root, '[data-action="check-search-settings"]').disabled).toBe(false);
     await click(root, controller, '[data-action="select-list"][data-id="1"]');
     await click(root, controller, '[data-view="compare"]');
@@ -432,13 +439,9 @@ describe("desktop app interaction", () => {
     expect(api.answer).toHaveBeenCalledOnce();
     expect(api.searchSettings).toHaveBeenCalledOnce();
     await click(root, controller, '[data-view="settings"]');
-    expect(
-      [...root.querySelectorAll(".settings-card .badge")].map((badge) => badge.textContent),
-    ).toEqual(["確認できません", "確認できません", "確認できません"]);
+    expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(3);
     await click(root, controller, '[data-action="check-search-settings"]');
-    expect(
-      [...root.querySelectorAll(".settings-card .badge")].map((badge) => badge.textContent),
-    ).toEqual(["未設定", "未設定", "未設定"]);
+    expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(0);
     expect(api.searchSettings).toHaveBeenCalledTimes(2);
   });
 
@@ -456,6 +459,7 @@ describe("desktop app interaction", () => {
               outcome === "result"
                 ? resolve({
                     ...openAiSettings,
+                    verifiedProviders: ["ollama"] as SearchProvider[],
                     braveConfigured: false,
                     ollamaConfigured: true,
                     defaultProvider: "ollama",
@@ -476,6 +480,7 @@ describe("desktop app interaction", () => {
             finishCurrent = () =>
               resolve({
                 ...openAiSettings,
+                verifiedProviders: ["brave"] as SearchProvider[],
                 braveConfigured: true,
                 ollamaConfigured: false,
                 defaultProvider: "brave",
@@ -515,9 +520,8 @@ describe("desktop app interaction", () => {
     await click(root, controller, '[data-action="remove-key"][data-provider="brave"]');
     expect(api.setApiKey).toHaveBeenLastCalledWith("brave", "");
     expect(root.textContent).toContain("APIキーを削除しました。");
-    expect(
-      [...root.querySelectorAll(".settings-card .badge")].map((badge) => badge.textContent),
-    ).toEqual(["未設定", "未確認", "未確認"]);
+    expect(root.querySelectorAll(".connection-test:disabled")).toHaveLength(3);
+    expect(root.querySelector("[data-action=remove-key]")).toBeNull();
     expect(api.searchSettings).not.toHaveBeenCalled();
   });
 
@@ -1168,6 +1172,7 @@ describe("desktop app interaction", () => {
       await controller.initialize();
       api.searchSettings.mockResolvedValueOnce({
         ...openAiSettings,
+        verifiedProviders: ["brave", "ollama"],
         braveConfigured,
         ollamaConfigured,
         defaultProvider: "brave",
@@ -1203,6 +1208,7 @@ describe("desktop app interaction", () => {
     expect(button(root, '[data-action="bulk-images"]').disabled).toBe(false);
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
+      verifiedProviders: ["ollama"] as SearchProvider[],
       braveConfigured: false,
       ollamaConfigured: true,
       defaultProvider: "ollama",
@@ -1228,6 +1234,7 @@ describe("desktop app interaction", () => {
     expect(button(root, '[data-action="check-search-settings"]').disabled).toBe(false);
     api.searchSettings.mockResolvedValueOnce({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -1242,6 +1249,7 @@ describe("desktop app interaction", () => {
     const { root, controller, api } = setup();
     const configured = {
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave" as const,
@@ -1282,6 +1290,7 @@ describe("desktop app interaction", () => {
     await controller.initialize();
     api.searchSettings.mockResolvedValueOnce({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -1314,6 +1323,7 @@ describe("desktop app interaction", () => {
     await controller.initialize();
     api.searchSettings.mockResolvedValueOnce({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -1352,6 +1362,7 @@ describe("desktop app interaction", () => {
     await controller.initialize();
     api.searchSettings.mockResolvedValueOnce({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -1378,6 +1389,7 @@ describe("desktop app interaction", () => {
     await controller.initialize();
     api.searchSettings.mockResolvedValueOnce({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -1491,6 +1503,7 @@ describe("desktop app interaction", () => {
             finish = () =>
               resolve({
                 ...openAiSettings,
+                verifiedProviders: ["ollama"] as SearchProvider[],
                 braveConfigured: false,
                 ollamaConfigured: true,
                 defaultProvider: "ollama",
@@ -1504,7 +1517,7 @@ describe("desktop app interaction", () => {
           ? '[data-action="select-list"][data-id="1"]'
           : '[data-action="create-list"]';
       expect(button(root, navigation).disabled).toBe(false);
-      expect(button(root, '[data-form="save-key"] button[type="submit"]').disabled).toBe(true);
+      expect(root.querySelector<HTMLInputElement>("#braveKey")?.disabled).toBe(true);
       await click(root, controller, navigation);
       expect(controller.state.busy).toBe(false);
       finish();
@@ -1556,6 +1569,7 @@ describe("desktop app interaction", () => {
             finishCurrent = () =>
               resolve({
                 ...openAiSettings,
+                verifiedProviders: ["brave"] as SearchProvider[],
                 braveConfigured: true,
                 ollamaConfigured: false,
                 defaultProvider: "brave",
@@ -1585,7 +1599,7 @@ describe("desktop app interaction", () => {
       await vi.waitFor(() => expect(api.searchSettings).toHaveBeenCalledTimes(2));
       finishCurrent();
       await settle(controller);
-      expect(root.querySelector(".settings-card .badge")?.textContent).toBe("設定済み");
+      expect(root.querySelector("#brave-connection")?.textContent).toBe("接続できました");
       expect(document.activeElement).toBe(button(root, '[data-action="check-search-settings"]'));
       const key = root.querySelector("#braveKey");
       if (!(key instanceof HTMLInputElement)) throw new Error("Missing API key input");
@@ -1628,7 +1642,7 @@ describe("desktop app interaction", () => {
     expect(input.value).toBe("unsaved item");
   });
 
-  it("protects a credential write and acknowledges it without reading either key", async () => {
+  it("finishes a pending autosave after navigation without checking or enabling the key", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
     await controller.navigate("settings");
@@ -1642,18 +1656,12 @@ describe("desktop app interaction", () => {
     );
     const saving = controller.saveKey("brave");
     const navigation = '[data-action="select-list"][data-id="1"]';
-    expect(button(root, navigation).disabled).toBe(true);
-    await controller.navigate("items");
-    expect(controller.state.view).toBe("settings");
+    expect(button(root, navigation).disabled).toBe(false);
+    await click(root, controller, navigation);
     finishWrite();
     await saving;
-    expect(root.textContent).toContain("APIキーを保存しました。");
-    expect(button(root, navigation).disabled).toBe(false);
-    expect(button(root, '[data-form="save-key"] button[type="submit"]').disabled).toBe(false);
-    expect(root.querySelectorAll(".settings-card .badge")[0]?.textContent).toBe("設定済み");
-    expect(root.querySelectorAll(".settings-card .badge")[1]?.textContent).toBe("未確認");
     expect(api.searchSettings).not.toHaveBeenCalled();
-    await click(root, controller, navigation);
+    expect(controller.availableBulkProviders()).toEqual([]);
     expect(root.querySelector("h1")?.textContent).toBe("好きな果物");
     expect(root.querySelector('[role="alert"]')).toBeNull();
     expect(controller.state.settings?.braveConfigured).toBe(true);
@@ -1763,7 +1771,10 @@ describe("desktop app interaction", () => {
         throw new Error("Missing form input");
       }
       const form = input.form;
-      const submit = form?.querySelector("button[type=submit]");
+      const submit =
+        formKind === "items"
+          ? form?.querySelector("button[type=submit]")
+          : root.querySelector(".connection-test");
       if (!(submit instanceof HTMLButtonElement)) throw new Error("Missing form submit button");
       submit.focus();
       submit.click();
@@ -1780,8 +1791,10 @@ describe("desktop app interaction", () => {
       if (formKind === "items") api.addItems.mockReturnValueOnce(pending);
       else api.setApiKey.mockReturnValueOnce(pending);
       form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-      expect(controller.state.busy).toBe(true);
+      const writing = controller.flushSettings();
+      expect(controller.state.busy).toBe(formKind === "items");
       fail(new Error("保存に失敗しました"));
+      await writing;
       await settle(controller);
       const restored = root.querySelector(selector);
       if (!(restored instanceof HTMLInputElement || restored instanceof HTMLTextAreaElement)) {
@@ -1921,6 +1934,7 @@ describe("desktop app interaction", () => {
     if (method === "removeImage") api.getList.mockResolvedValueOnce(withLocalImage(state));
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -2199,6 +2213,7 @@ describe("desktop app interaction", () => {
       const healthy = unreadable === "brave" ? "ollama" : "brave";
       api.searchSettings.mockResolvedValue({
         ...openAiSettings,
+        verifiedProviders: [healthy],
         braveConfigured: healthy === "brave",
         ollamaConfigured: healthy === "ollama",
         defaultProvider: healthy,
@@ -2208,10 +2223,10 @@ describe("desktop app interaction", () => {
       await controller.navigate("settings");
       await click(root, controller, '[data-action="check-search-settings"]');
       const cards = [...root.querySelectorAll(".settings-grid .settings-card")];
-      expect(cards[unreadable === "brave" ? 0 : 1]?.textContent).toContain("確認できません");
+      expect(cards[unreadable === "brave" ? 0 : 1]?.querySelector("[role=alert]")).not.toBeNull();
       const errorMessage = readError || "資格情報ストアから読み取れませんでした。";
       expect(cards[unreadable === "brave" ? 0 : 1]?.textContent).toContain(errorMessage);
-      expect(cards[healthy === "brave" ? 0 : 1]?.textContent).toContain("設定済み");
+      expect(cards[healthy === "brave" ? 0 : 1]?.textContent).toContain("接続できました");
       await controller.navigate("items");
       await controller.openModal({ kind: "image", itemId: 10 });
       const provider = root.querySelector<HTMLSelectElement>("#search-provider");
@@ -2220,18 +2235,12 @@ describe("desktop app interaction", () => {
         false,
       );
       if (!provider) throw new Error("Missing provider selector");
-      provider.value = unreadable;
-      provider.dispatchEvent(new Event("change", { bubbles: true }));
-      expect(root.querySelector('[data-form="search-images"] button[type="submit"]')).toBeNull();
-      expect(
-        button(root, '[data-form="search-images"] [data-action="check-search-settings"]').disabled,
-      ).toBe(false);
-      expect(root.querySelector("dialog")?.textContent).toContain(errorMessage);
+      expect([...provider.options].map((option) => option.value)).toEqual([healthy]);
     },
   );
 
   it.each(["brave", "ollama"] as const)(
-    "allows image search with a saved %s key even when settings reads keep failing",
+    "requires a successful test of a new %s key after a failed settings read",
     async (provider) => {
       const { root, controller, api } = setup();
       api.searchSettings.mockRejectedValue(new Error("keyring read failed"));
@@ -2242,27 +2251,15 @@ describe("desktop app interaction", () => {
       if (!(input instanceof HTMLInputElement)) throw new Error("Missing API key input");
       input.value = "saved-key";
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      const form = input.form;
-      if (!form) throw new Error("Missing API key form");
-      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-      await settle(controller);
-      expect(
-        root
-          .querySelector(`[data-form="save-key"][data-provider="${provider}"]`)
-          ?.closest(".settings-card")
-          ?.querySelector(".badge")?.textContent,
-      ).toBe("設定済み");
-      expect(controller.state.error).toBe("");
-      expect(
-        root
-          .querySelector(`[data-form="save-key"][data-provider="${provider}"]`)
-          ?.closest(".settings-card")
-          ?.querySelector('[role="alert"]'),
-      ).toBeNull();
+      const plug = `[data-action="test-search-connection"][data-provider="${provider}"]`;
+      expect(button(root, plug).disabled).toBe(false);
+      expect(controller.availableBulkProviders()).toEqual([]);
+      button(root, plug).click();
+      await vi.waitFor(() => expect(controller.availableBulkProviders()).toEqual([provider]));
+      expect(api.testSearchConnection).toHaveBeenCalledExactlyOnceWith(provider, null);
+      expect(root.querySelector(`#${provider}-connection`)?.textContent).toBe("接続できました");
       expect(api.searchSettings).toHaveBeenCalledOnce();
-      expect(
-        root.querySelectorAll(".settings-card .badge")[provider === "brave" ? 1 : 0]?.textContent,
-      ).toBe("確認できません");
+      expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(2);
 
       await controller.navigate("items");
       await click(root, controller, '[data-action="image"][data-id="10"]');
@@ -2277,12 +2274,7 @@ describe("desktop app interaction", () => {
 
       const select = root.querySelector("#search-provider");
       if (!(select instanceof HTMLSelectElement)) throw new Error("Missing search provider");
-      select.value = provider === "brave" ? "ollama" : "brave";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-      expect(root.querySelector('[data-form="search-images"] button[type="submit"]')).toBeNull();
-      expect(
-        button(root, '[data-form="search-images"] [data-action="check-search-settings"]').disabled,
-      ).toBe(false);
+      expect([...select.options].map((option) => option.value)).toEqual([provider]);
     },
   );
 
@@ -2294,27 +2286,23 @@ describe("desktop app interaction", () => {
     if (!(input instanceof HTMLInputElement)) throw new Error("Missing API key input");
     input.value = "   ";
     input.dispatchEvent(new Event("input", { bubbles: true }));
-    const selector = '[data-form="save-key"][data-provider="brave"] button[type="submit"]';
-    const submit = button(root, selector);
-    submit.focus();
-    submit.click();
-    await settle(controller);
-    expect(root.querySelector('[role="alert"]')?.textContent).toBe(
+    await controller.flushSettings();
+    expect(root.querySelector("#brave-connection")?.textContent).toBe(
       "APIキーの形式が正しくありません。",
     );
-    expect(document.activeElement).toBe(button(root, selector));
+    expect(button(root, ".connection-test").disabled).toBe(true);
     const restored = root.querySelector("#braveKey");
     if (!(restored instanceof HTMLInputElement)) throw new Error("Missing restored API key input");
     expect(restored.value).toBe("   ");
     expect(api.setApiKey).not.toHaveBeenCalled();
     restored.value = "saved-key";
     restored.dispatchEvent(new Event("input", { bubbles: true }));
-    await click(root, controller, selector);
+    await controller.flushSettings();
     expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith("brave", "saved-key");
     expect(root.querySelector('[role="alert"]')).toBeNull();
     expect(controller.state.settings?.braveConfigured).toBe(true);
     expect(api.searchSettings).not.toHaveBeenCalled();
-    expect(root.querySelectorAll(".settings-card .badge")[1]?.textContent).toBe("未確認");
+    expect(controller.availableBulkProviders()).toEqual([]);
   });
 
   it("disables the settings button only during an explicit image credential check", async () => {
@@ -2398,6 +2386,7 @@ describe("desktop app interaction", () => {
     };
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -2442,6 +2431,7 @@ describe("desktop app interaction", () => {
       const { root, controller, api } = setup();
       api.searchSettings.mockResolvedValue({
         ...openAiSettings,
+        verifiedProviders: ["brave"] as SearchProvider[],
         braveConfigured: true,
         ollamaConfigured: false,
         defaultProvider: "brave",
@@ -2494,6 +2484,7 @@ describe("desktop app interaction", () => {
       const { root, controller, api } = setup();
       api.searchSettings.mockResolvedValue({
         ...openAiSettings,
+        verifiedProviders: ["openai"] as SearchProvider[],
         braveConfigured: false,
         ollamaConfigured: false,
         openaiConfigured: true,
@@ -2538,6 +2529,7 @@ describe("desktop app interaction", () => {
     const { root, controller, api, state } = setup();
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
+      verifiedProviders: ["brave", "ollama"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: true,
       defaultProvider: "brave",
@@ -2595,6 +2587,7 @@ describe("desktop app interaction", () => {
       const { root, controller, api, state } = setup();
       api.searchSettings.mockResolvedValue({
         ...openAiSettings,
+        verifiedProviders: ["brave"] as SearchProvider[],
         braveConfigured: true,
         ollamaConfigured: false,
         defaultProvider: "brave",
@@ -2641,6 +2634,7 @@ describe("desktop app interaction", () => {
       const { root, controller, api, state } = setup();
       api.searchSettings.mockResolvedValue({
         ...openAiSettings,
+        verifiedProviders: ["brave"] as SearchProvider[],
         braveConfigured: true,
         ollamaConfigured: false,
         defaultProvider: "brave",
@@ -3491,7 +3485,7 @@ describe("OpenAI search interactions", () => {
       await controller.initialize();
       await click(root, controller, '[data-view="settings"]');
       select(root, "#openai-auth-mode", savedMode);
-      await submit(root, controller, '[data-form="save-openai-settings"]');
+      await controller.flushSettings();
       const selector = '[data-action="refresh-openai-models"]';
       const cursor = () => getComputedStyle(button(root, selector)).cursor;
       expect(cursor()).toBe("pointer");
@@ -3508,7 +3502,7 @@ describe("OpenAI search interactions", () => {
       expect(button(root, selector).disabled).toBe(false);
       expect(cursor()).toBe("pointer");
       select(root, "#openai-auth-mode", changedMode);
-      await submit(root, controller, '[data-form="save-openai-settings"]');
+      await controller.flushSettings();
       expect(button(root, selector).disabled).toBe(false);
       expect(cursor()).toBe("pointer");
       await click(root, controller, selector);
@@ -3573,8 +3567,11 @@ describe("OpenAI search interactions", () => {
         expect(button(root, '[data-action="connect-chatgpt"]').textContent).toBe(
           "Continue with ChatGPT",
         );
-      await submit(root, controller, '[data-form="save-openai-settings"]');
-      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("unlisted-model", mode);
+      await controller.flushSettings();
+      expect(api.saveOpenAiSettings).toHaveBeenLastCalledWith(
+        "unlisted-model",
+        mode === "api" ? null : mode,
+      );
       expect(api.setApiKey).not.toHaveBeenCalled();
       expect(api.connectChatGpt).not.toHaveBeenCalled();
       expect(api.searchSettings).not.toHaveBeenCalled();
@@ -3605,12 +3602,10 @@ describe("OpenAI search interactions", () => {
       );
       expect(root.textContent).toContain("直接入力して保存できます");
       expect(root.textContent).toContain("画像検索への対応を保証しません");
-      expect(
-        button(root, '[data-form="save-openai-settings"] button[type="submit"]').disabled,
-      ).toBe(false);
-      await submit(root, controller, '[data-form="save-openai-settings"]');
-      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(model, "api");
-      expect(controller.state.error).toBe("");
+      expect(root.querySelector<HTMLInputElement>("#openaiModel")?.disabled).toBe(false);
+      await controller.flushSettings();
+      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(model, null);
+      expect(controller.state.error).toContain("一覧への接続に失敗しました");
     },
   );
 
@@ -3619,7 +3614,7 @@ describe("OpenAI search interactions", () => {
     await controller.initialize();
     await click(root, controller, '[data-view="settings"]');
     input(root, "#openaiKey", " test-key ");
-    await submit(root, controller, '[data-form="save-key"][data-provider="openai"]');
+    await controller.flushSettings();
     expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith("openai", "test-key");
     expect(root.querySelector<HTMLInputElement>("#openaiKey")?.value).toBe("");
     await click(root, controller, '[data-action="remove-key"][data-provider="openai"]');
@@ -3673,6 +3668,7 @@ describe("OpenAI search interactions", () => {
     const { root, controller, api, state } = setup();
     const settings = {
       ...openAiSettings,
+      verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: true,
       openaiConfigured: true,
@@ -3708,7 +3704,14 @@ describe("OpenAI search interactions", () => {
     changeModel.click();
     await settle(controller);
     input(root, "#openaiModel", "replacement-model");
-    await submit(root, controller, '[data-form="save-openai-settings"]');
+    await controller.flushSettings();
+    expect(controller.availableBulkProviders()).not.toContain("openai");
+    await controller.testSearchConnection("openai");
+    expect(api.testSearchConnection).toHaveBeenCalledWith("openai", {
+      model: "replacement-model",
+      authMode: "api",
+      profileId: null,
+    });
     await click(root, controller, '[data-action="resume-image-search"]');
     expect(root.querySelectorAll(".image-result")).toHaveLength(1);
     expect(controller.state.candidates).toEqual([candidate]);
@@ -3720,7 +3723,7 @@ describe("OpenAI search interactions", () => {
       ["openai", "りんご"],
       ["openai", "りんご"],
     ]);
-    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("replacement-model", "api");
+    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("replacement-model", null);
     expect(api.setRemoteImage).not.toHaveBeenCalled();
   });
 
@@ -3728,6 +3731,7 @@ describe("OpenAI search interactions", () => {
     const { root, controller, api } = setup();
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
+      verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: true,
       openaiConfigured: true,
@@ -3768,6 +3772,7 @@ describe("saved ChatGPT account interactions", () => {
   function profileSettings() {
     return {
       ...openAiSettings,
+      verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: true,
       openaiConfigured: true,
@@ -3792,6 +3797,7 @@ describe("saved ChatGPT account interactions", () => {
   it("distinguishes same-email profiles with stable IDs and switches without opening authentication or overwriting a draft", async () => {
     const { root, controller, api } = setup();
     const saved = profileSettings();
+    api.saveOpenAiSettings.mockResolvedValueOnce(["unsaved-manual-model", "chatgpt"]);
     api.searchSettings.mockResolvedValueOnce(saved).mockResolvedValueOnce({
       ...saved,
       chatgptActiveProfile: "issued-client-b",
@@ -3824,7 +3830,7 @@ describe("saved ChatGPT account interactions", () => {
     expect(api.selectChatGptProfile).toHaveBeenCalledExactlyOnceWith("issued-client-b");
     expect(api.connectChatGpt).not.toHaveBeenCalled();
     expect(api.openAiModels).not.toHaveBeenCalled();
-    expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("unsaved-manual-model", null);
     expect(root.textContent).toContain("Using ChatGPT plan");
   });
 
@@ -4022,6 +4028,7 @@ describe("item display filters", () => {
     await click(root, controller, '[data-action="close-modal"]');
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       ollamaConfigured: false,
       defaultProvider: "brave",
@@ -4125,6 +4132,7 @@ describe("image search connection guidance", () => {
       const { root, controller, api } = setup();
       const settings = {
         ...openAiSettings,
+        verifiedProviders: [provider] as SearchProvider[],
         braveConfigured: provider === "brave",
         ollamaConfigured: provider === "ollama",
         openaiConfigured: provider === "openai",
@@ -4132,14 +4140,14 @@ describe("image search connection guidance", () => {
       };
       await controller.initialize();
       await click(root, controller, '[data-action="image"][data-id="10"]');
-      const select = root.querySelector<HTMLSelectElement>("#search-provider")!;
-      select.value = provider;
-      select.dispatchEvent(new Event("change", { bubbles: true }));
+      expect(root.querySelector("#search-provider option[value]:not([value=''])")).toBeNull();
       expect(api.searchSettings).not.toHaveBeenCalled();
       expect(api.searchImages).not.toHaveBeenCalled();
       expect(button(root, check).disabled).toBe(false);
       expect(getComputedStyle(button(root, check)).cursor).toBe("pointer");
-      expect(root.querySelector("#image-search-status")?.textContent).toContain("接続を確認");
+      expect(root.querySelector("#image-search-status")?.textContent).toContain(
+        "保存済みの設定を読み込んで",
+      );
       expect(getComputedStyle(button(root, '[data-action="no-image"]')).cursor).toBe("not-allowed");
       let finish!: () => void;
       api.searchSettings.mockImplementationOnce(
@@ -4227,6 +4235,7 @@ describe("image search connection guidance", () => {
             finish = () =>
               resolve({
                 ...openAiSettings,
+                verifiedProviders: ["brave"] as SearchProvider[],
                 braveConfigured: true,
                 ollamaConfigured: false,
                 defaultProvider: "brave",
@@ -4258,7 +4267,137 @@ describe("image search connection guidance", () => {
     const { root, controller } = setup();
     await controller.initialize();
     await click(root, controller, '[data-action="image"][data-id="10"]');
-    expect(button(root, check).textContent).toBe("Check connection");
+    expect(button(root, check).textContent).toBe("Load settings");
     expect(root.querySelector("#image-search-status")?.textContent).toContain("Before searching");
+  });
+});
+
+describe("image search connection tests", () => {
+  const plug = (provider: SearchProvider) =>
+    `[data-action="test-search-connection"][data-provider="${provider}"]`;
+
+  it("autosaves edits without embedding secrets and only marks the failed field", async () => {
+    const { root, controller, api } = setup();
+    await controller.initialize();
+    await controller.navigate("settings");
+    for (const provider of ["brave", "ollama"] as const) {
+      const input = root.querySelector<HTMLInputElement>(`#${provider}Key`)!;
+      expect(input.nextElementSibling).toBe(button(root, plug(provider)));
+      expect(input.type).toBe("password");
+      input.value = `private-${provider}`;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    expect(root.innerHTML).not.toContain("private-");
+    await vi.waitFor(() => expect(api.setApiKey).toHaveBeenCalledTimes(2));
+    expect(controller.availableBulkProviders()).toEqual([]);
+    expect(api.testSearchConnection).not.toHaveBeenCalled();
+    api.testSearchConnection.mockRejectedValueOnce(
+      new Error("検索サービスの認証に失敗しました。APIキーを確認してください。"),
+    );
+    button(root, plug("brave")).click();
+    await vi.waitFor(() =>
+      expect(root.querySelector("#brave-connection")?.textContent).toContain("APIキーを確認"),
+    );
+    expect([...root.querySelectorAll('input[aria-invalid="true"]')].map((el) => el.id)).toEqual([
+      "braveKey",
+    ]);
+    expect(root.querySelector("#braveKey")?.parentElement?.nextElementSibling?.id).toBe(
+      "brave-connection",
+    );
+    expect(root.querySelector("#brave-connection")?.getAttribute("role")).toBe("alert");
+    expect(button(root, plug("openai")).disabled).toBe(true);
+    button(root, plug("ollama")).click();
+    await vi.waitFor(() => expect(controller.availableBulkProviders()).toEqual(["ollama"]));
+    expect(root.querySelector("#ollama-connection")?.textContent).toBe("接続できました");
+    expect(root.querySelector("#braveKey")?.getAttribute("aria-invalid")).toBe("true");
+    await controller.navigate("items");
+    await controller.openModal({ kind: "image", itemId: 10 });
+    expect(
+      [...root.querySelectorAll<HTMLOptionElement>("#search-provider option")].map(
+        (option) => option.value,
+      ),
+    ).toEqual(["ollama"]);
+    controller.closeModal();
+    controller.openBulkImages();
+    expect(controller.state.bulkProvider).toBe("ollama");
+  });
+
+  it("restores only previously tested providers and does not change a failed selection", async () => {
+    const { root, controller, api } = setup();
+    api.searchSettings.mockResolvedValue({
+      ...openAiSettings,
+      braveConfigured: true,
+      ollamaConfigured: true,
+      openaiConfigured: true,
+      verifiedProviders: ["brave", "ollama"],
+      defaultProvider: "brave",
+    });
+    await controller.initialize();
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
+    expect(controller.availableBulkProviders()).toEqual(["brave", "ollama"]);
+    expect(api.testSearchConnection).not.toHaveBeenCalled();
+    api.testSearchConnection.mockRejectedValueOnce("response contains private-secret");
+    await controller.testSearchConnection("brave");
+    expect(root.innerHTML).not.toContain("private-secret");
+    expect(root.querySelector("#brave-connection")?.textContent).toContain("疎通テストに失敗");
+    await controller.navigate("items");
+    await controller.openModal({ kind: "image", itemId: 10 });
+    const selector = root.querySelector<HTMLSelectElement>("#search-provider")!;
+    expect([...selector.options].map((option) => option.value)).toEqual(["", "ollama"]);
+    expect(selector.value).toBe("");
+    await controller.searchImages();
+    expect(api.searchImages).not.toHaveBeenCalled();
+  });
+
+  it("checks the selected plan account and model, then requires a new test on profile switch", async () => {
+    const { root, controller, api } = setup();
+    const settings = {
+      ...openAiSettings,
+      braveConfigured: true,
+      ollamaConfigured: false,
+      openaiConfigured: true,
+      verifiedProviders: ["brave"] as SearchProvider[],
+      defaultProvider: "brave" as const,
+      openaiAuthMode: "chatgpt" as const,
+      openaiModel: "selected-model",
+      chatgptActiveProfile: "alpha",
+      chatgptConnected: true,
+      chatgptSharing: true,
+      chatgptProfiles: ["alpha", "beta"].map((id) => ({
+        id,
+        account: null,
+        connected: true,
+        sharing: true,
+      })),
+    };
+    api.searchSettings
+      .mockResolvedValueOnce(settings)
+      .mockResolvedValueOnce({ ...settings, chatgptActiveProfile: "beta" });
+    await controller.initialize();
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
+    expect(root.querySelector("#openaiKey")).toBeNull();
+    button(root, plug("openai")).click();
+    await vi.waitFor(() =>
+      expect(controller.availableBulkProviders()).toEqual(["brave", "openai"]),
+    );
+    expect(api.testSearchConnection).toHaveBeenCalledExactlyOnceWith("openai", {
+      model: "selected-model",
+      authMode: "chatgpt",
+      profileId: "alpha",
+    });
+    await controller.selectChatGptProfile("beta");
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
+    expect(button(root, plug("openai")).disabled).toBe(false);
+    await controller.testSearchConnection("openai");
+    expect(api.testSearchConnection).toHaveBeenLastCalledWith("openai", {
+      model: "selected-model",
+      authMode: "chatgpt",
+      profileId: "beta",
+    });
+    await controller.disconnectChatGpt();
+    expect(controller.availableBulkProviders()).not.toContain("openai");
+    expect(api.setApiKey).not.toHaveBeenCalled();
   });
 });
