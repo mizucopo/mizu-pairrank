@@ -15,7 +15,7 @@ tauri_distribution_licenses:
 - src/assets/NotoSansJP-OFL.txt
 - src/assets/NotoEmoji-OFL.txt
 - src/assets/THIRD_PARTY_NOTICES.txt
-tauri_identifier: dev.mizu.pairrank
+tauri_identifier: dev.mizu.mizu-pairrank
 tauri_package_name: mizu-pairrank
 tauri_product_name: Mizu Pairrank
 tauri_release_commit: main
