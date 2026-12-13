@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "mizu-pairrank"
-version = "3.0.1"
+version = "3.0.3"
 dependencies = [
  "base64 0.23.1",
  "cap-fs-ext",
@@ -2331,6 +2331,7 @@ dependencies = [
  "image",
  "keyring",
  "libc",
+ "mizu-pairrank",
  "nix 0.31.3",
  "puruspe",
  "rand 0.10.4",

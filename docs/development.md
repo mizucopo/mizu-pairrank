@@ -33,6 +33,21 @@ Rust依存の更新時も、テスト専用APIの互換性を含めて `npm run 
 
 Rust依存の脆弱性は、[Security Checks](security-checks.md#rust-cargo-audit) の手順で `src-tauri/Cargo.lock` 全体を監査し、PRのSecurity Checksも成功したことを確認します。現在のビルドで選択していない任意依存や他OS向け依存も監査対象です。検出された場合は依存経路と修正版の互換性を調べ、`cargo update --manifest-path src-tauri/Cargo.toml -p <crate> --precise <修正版>` でlockfileを更新して再監査し、品質チェックを実行してください。監査の除外や失敗の無視で通さず、既存のDependabot更新と定期監査を継続します。
 
+## 画像検索の認証情報の確認
+
+`python3 .github/scripts/check-credential-contract.py` は、3 OS 共通の[認証情報の保管テスト](tauri-credentials.md)を実行します。OS ストアをメモリ上のテスト用ストアに置き換え、アプリの保存処理とファイルロックを使います。`npm run check` では ChatGPT の切断、6 用途の個別削除、Windows の 128 KiB セッションの分割保存と復元も確認します。
+
+配布前は各 OS でテスト専用の OS ユーザーとダミーキーを使います。次のように Tauri の識別子を変更すると、認証情報を配布版から分離できます。リストと画像の保存先は識別子を変更しても同じドキュメントフォルダー内です。
+
+```bash
+npm run tauri -- dev --config '{"identifier":"dev.mizu.pairrank.dev"}'
+```
+
+1. 未使用の識別子で Brave と Ollama のキーを保存し、片方を差し替えます。アプリを終了して同じ識別子で起動し、設定画面で両方が設定済みになることを確認します。
+2. 片方だけ削除して再起動し、もう片方が残ることを確認します。最後のキーを削除して再起動し、両方が未設定で現行項目が 0 件であることを確認します。この確認では OpenAI の設定や ChatGPT の登録を作りません。ChatGPT の切断はトークンを消し、再接続に使う登録とホスト ID を保持します。
+3. macOS のキーチェーンと Linux の Secret Service では、上記の識別子とアカウント `credentials-v1` の組み合わせが保存中は 1 件であることを確認します。Linux ではストアが利用できない間は変更に失敗し、復旧後に元の値が残ることも確認します。
+4. Windows の資格情報マネージャーでは `brave-image-search` と `ollama-web-search` がそれぞれ同じ識別子の下で 1 件ずつになり、差し替えても増えないことを確認します。通常のキーの上限は UTF-16 で 2,560 バイトです。ChatGPT セッションはマニフェストと分割したバイト列で保存します。
+
 ## Dependabot の更新確認
 
 ### Rust 依存監査

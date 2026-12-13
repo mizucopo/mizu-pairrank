@@ -1,0 +1,392 @@
+//! Exercise the app's store and file locks, replacing only the OS keyring.
+use super::{
+    CredentialKind, CredentialStore, SystemCredentials, SystemVault, bundle, require_api_key,
+};
+use crate::{images::SearchProvider, rating, storage::PreparedAppData};
+use keyring::{Entry, Error, credential::CredentialApi};
+use std::{
+    any::Any,
+    collections::HashMap,
+    sync::{Arc, Barrier, Condvar, Mutex},
+    time::Duration,
+};
+
+const PRODUCTION: &str = "dev.mizu.pairrank";
+// Windows' per-purpose IDs are current. Use an unrelated synthetic legacy item.
+const UNUSED_WINDOWS_ACCOUNT: &str = "unused-old-aggregate";
+type ItemId = (String, String);
+
+fn provider(field: &str) -> CredentialKind {
+    CredentialKind::ApiKey(match field {
+        "provider-a" => SearchProvider::Brave,
+        "provider-b" => SearchProvider::Ollama,
+        _ => panic!("unknown provider"),
+    })
+}
+
+#[derive(Default)]
+struct ReadRace {
+    snapshots: Mutex<usize>,
+    ready: Condvar,
+}
+
+impl ReadRace {
+    fn rendezvous(&self) {
+        let mut snapshots = self.snapshots.lock().unwrap();
+        *snapshots += 1;
+        self.ready.notify_all();
+        // Without the production lock both writers now have stale snapshots.
+        // With it, the first must be able to proceed before the second can read.
+        let _wait = self
+            .ready
+            .wait_timeout_while(snapshots, Duration::from_millis(500), |count| *count < 2)
+            .unwrap();
+    }
+}
+
+#[derive(Default)]
+struct Keyring {
+    items: HashMap<ItemId, Vec<u8>>,
+    legacy_accesses: usize,
+    unavailable: bool,
+    race: Option<Arc<ReadRace>>,
+}
+
+struct FakeEntry {
+    state: Arc<Mutex<Keyring>>,
+    id: ItemId,
+    windows: bool,
+}
+
+impl CredentialApi for FakeEntry {
+    fn set_password(&self, password: &str) -> keyring::Result<()> {
+        if self.windows {
+            // The native Windows backend encodes passwords, but not raw session parts.
+            self.set_secret(
+                &password
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            )
+        } else {
+            self.set_secret(password.as_bytes())
+        }
+    }
+
+    fn get_password(&self) -> keyring::Result<String> {
+        let bytes = self.get_secret()?;
+        if self.windows {
+            let (pairs, remainder) = bytes.as_chunks::<2>();
+            assert!(remainder.is_empty());
+            let words: Vec<_> = pairs.iter().copied().map(u16::from_le_bytes).collect();
+            Ok(String::from_utf16(&words).unwrap())
+        } else {
+            Ok(String::from_utf8(bytes).unwrap())
+        }
+    }
+
+    fn get_secret(&self) -> keyring::Result<Vec<u8>> {
+        let (snapshot, race) = {
+            let state = self.state.lock().unwrap();
+            (state.items.get(&self.id).cloned(), state.race.clone())
+        };
+        if let Some(race) = race {
+            race.rendezvous();
+        }
+        snapshot.ok_or(Error::NoEntry)
+    }
+
+    fn set_secret(&self, secret: &[u8]) -> keyring::Result<()> {
+        if self.windows && secret.len() > 2560 {
+            return Err(Error::TooLong("secret".into(), 2560));
+        }
+        self.state
+            .lock()
+            .unwrap()
+            .items
+            .insert(self.id.clone(), secret.to_vec());
+        Ok(())
+    }
+
+    fn delete_credential(&self) -> keyring::Result<()> {
+        self.state
+            .lock()
+            .unwrap()
+            .items
+            .remove(&self.id)
+            .ok_or(Error::NoEntry)?;
+        Ok(())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+pub struct CredentialHarness {
+    credentials: SystemCredentials,
+    state: Arc<Mutex<Keyring>>,
+    service: &'static str,
+    windows: bool,
+    directory: tempfile::TempDir,
+}
+
+impl CredentialHarness {
+    pub fn new(windows: bool) -> Self {
+        Self::start(windows, Keyring::default())
+    }
+
+    pub fn new_with_legacy_only(windows: bool, field: &str, value: &str) -> Self {
+        let mut state = Keyring::default();
+        state.items.insert(
+            (
+                PRODUCTION.into(),
+                Self::legacy_account(windows, field).into(),
+            ),
+            value.as_bytes().to_vec(),
+        );
+        Self::start(windows, state)
+    }
+
+    fn start(windows: bool, state: Keyring) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let state = Arc::new(Mutex::new(state));
+        Self {
+            credentials: Self::instance(&directory, PRODUCTION, windows, state.clone()),
+            directory,
+            state,
+            service: PRODUCTION,
+            windows,
+        }
+    }
+
+    fn instance(
+        directory: &tempfile::TempDir,
+        service: &str,
+        windows: bool,
+        state: Arc<Mutex<Keyring>>,
+    ) -> SystemCredentials {
+        let app_data = Arc::new(PreparedAppData::open(directory.path().to_owned()).unwrap());
+        let mut vault = SystemVault::new(service);
+        vault.windows = windows;
+        vault.open = Arc::new(move |service, account| {
+            let mut keyring = state.lock().unwrap();
+            let legacy = if windows {
+                account == UNUSED_WINDOWS_ACCOUNT
+            } else {
+                account != bundle::BUNDLE_ACCOUNT
+            };
+            if legacy {
+                keyring.legacy_accesses += 1;
+            } else if keyring.unavailable {
+                return Err(Error::NoStorageAccess(Box::new(std::io::Error::other(
+                    "store unavailable",
+                ))));
+            }
+            Ok(Entry::new_with_credential(Box::new(FakeEntry {
+                state: state.clone(),
+                id: (service.into(), account.into()),
+                windows,
+            })))
+        });
+        let credentials = SystemCredentials::new(app_data.clone(), vault);
+        #[cfg(unix)]
+        assert!(credentials.shared_lock_data.set(app_data).is_ok());
+        credentials
+    }
+
+    pub(crate) fn reopen(&self) -> SystemCredentials {
+        Self::instance(
+            &self.directory,
+            self.service,
+            self.windows,
+            self.state.clone(),
+        )
+    }
+
+    pub fn restart(&mut self) {
+        self.credentials = self.reopen();
+    }
+
+    pub fn select_scope(&mut self, scope: &str) {
+        self.service = match scope {
+            "production" => PRODUCTION,
+            "development" => "dev.mizu.pairrank.dev",
+            "other-app" => "dev.mizu.other-app",
+            _ => panic!("unknown scope"),
+        };
+        self.restart();
+    }
+
+    pub fn set(&self, field: &str, value: Option<&str>) -> Result<(), String> {
+        self.credentials
+            .set(provider(field), value.unwrap_or_default())
+    }
+
+    pub fn get(&self, field: &str) -> Result<Option<String>, String> {
+        self.credentials.get(provider(field))
+    }
+
+    pub fn race_new_version_updates(&mut self) -> Result<(), String> {
+        if !self.windows {
+            self.state.lock().unwrap().race = Some(Arc::new(ReadRace::default()));
+        }
+        let first = self.reopen();
+        let second = self.reopen();
+        let start = Barrier::new(2);
+        let (a, b) = std::thread::scope(|threads| {
+            let a = threads.spawn(|| {
+                start.wait();
+                first.set(provider("provider-a"), "new-a")
+            });
+            let b = threads.spawn(|| {
+                start.wait();
+                second.set(provider("provider-b"), "new-b")
+            });
+            (a.join().unwrap(), b.join().unwrap())
+        });
+        self.state.lock().unwrap().race = None;
+        a.and(b)
+    }
+
+    pub fn item_count(&self) -> usize {
+        self.state.lock().unwrap().items.len()
+    }
+
+    fn legacy_account(windows: bool, field: &str) -> &'static str {
+        if windows {
+            UNUSED_WINDOWS_ACCOUNT
+        } else {
+            match field {
+                "provider-a" => "brave-image-search",
+                "provider-b" => "ollama-web-search",
+                "session" => "chatgpt-image-search-session",
+                _ => panic!("unknown legacy field"),
+            }
+        }
+    }
+
+    fn legacy_id(&self, field: &str) -> ItemId {
+        (
+            self.service.into(),
+            Self::legacy_account(self.windows, field).into(),
+        )
+    }
+
+    pub fn legacy_only_value(&self, field: &str) -> Option<String> {
+        let state = self.state.lock().unwrap();
+        String::from_utf8(state.items.get(&self.legacy_id(field))?.clone()).ok()
+    }
+
+    pub fn legacy_accesses(&self) -> usize {
+        self.state.lock().unwrap().legacy_accesses
+    }
+
+    pub fn resolve_for_operation(&self, field: &str, fallback: &str) -> Result<String, String> {
+        self.state
+            .lock()
+            .unwrap()
+            .items
+            .insert(self.legacy_id(field), fallback.as_bytes().to_vec());
+        require_api_key(self.get(field))
+    }
+
+    pub fn fallback_uses(&self) -> usize {
+        self.legacy_accesses()
+    }
+
+    pub fn run_local_operation(&self) -> Result<(), String> {
+        rating::update_pair(
+            rating::Rating::default(),
+            rating::Rating::default(),
+            rating::Preference::AWeak,
+        )
+        .map(|_| ())
+    }
+
+    pub fn set_unavailable(&self, unavailable: bool) {
+        self.state.lock().unwrap().unavailable = unavailable;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use CredentialKind::{ApiKey, ChatGptHost, ChatGptSession, OpenAiSettings};
+
+    #[test]
+    fn all_purposes_restore_in_one_scope_and_only_current_items_disappear() {
+        let session = "s".repeat(128 * 1024);
+        let values = [
+            (ApiKey(SearchProvider::Brave), "brave"),
+            (ApiKey(SearchProvider::Ollama), "ollama"),
+            (ApiKey(SearchProvider::Openai), "openai"),
+            (OpenAiSettings, "model-settings"),
+            (ChatGptHost, "host"),
+            (ChatGptSession, session.as_str()),
+        ];
+        for windows in [false, true] {
+            let mut store =
+                CredentialHarness::new_with_legacy_only(windows, "provider-a", "old-key");
+            for (kind, value) in values {
+                assert!(store.credentials.get(kind).unwrap().is_none());
+                store.credentials.set(kind, value).unwrap();
+            }
+            // Five normal passwords, one manifest and 52 raw parts on Windows.
+            let current = if windows { 5 + 1 + 52 } else { 1 };
+            assert_eq!(store.item_count(), current + 1);
+            {
+                let state = store.state.lock().unwrap();
+                assert!(state.items.keys().all(|(service, _)| service == PRODUCTION));
+                if windows {
+                    for account in bundle::ACCOUNTS {
+                        assert!(
+                            state
+                                .items
+                                .contains_key(&(PRODUCTION.into(), account.into()))
+                        );
+                    }
+                } else {
+                    assert!(
+                        state
+                            .items
+                            .contains_key(&(PRODUCTION.into(), "credentials-v1".into()))
+                    );
+                }
+            }
+            store.select_scope("development");
+            for (kind, _) in values {
+                assert!(store.credentials.get(kind).unwrap().is_none());
+            }
+            store
+                .credentials
+                .set(ChatGptSession, "dev-session")
+                .unwrap();
+            store.select_scope("production");
+            assert!(store.credentials.get(ChatGptSession).unwrap().as_ref() == Some(&session));
+            store.credentials.set(ChatGptSession, &session).unwrap();
+            store.restart();
+            for (kind, value) in values {
+                assert!(store.credentials.get(kind).unwrap().as_deref() == Some(value));
+                store.credentials.set(kind, "").unwrap();
+                assert!(store.credentials.get(kind).unwrap().is_none());
+            }
+            store.restart();
+            for (kind, _) in values {
+                assert!(store.credentials.get(kind).unwrap().is_none());
+            }
+            assert_eq!(store.legacy_accesses(), 0);
+            assert_eq!(
+                store.legacy_only_value("provider-a").as_deref(),
+                Some("old-key")
+            );
+            store.select_scope("development");
+            assert_eq!(
+                store.credentials.get(ChatGptSession).unwrap().as_deref(),
+                Some("dev-session")
+            );
+            store.credentials.set(ChatGptSession, "").unwrap();
+            assert_eq!(store.item_count(), 1);
+        }
+    }
+}

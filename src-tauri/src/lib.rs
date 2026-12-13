@@ -1,5 +1,8 @@
 mod chatgpt;
 mod credentials;
+#[cfg(feature = "credential-contract-test")]
+#[doc(hidden)]
+pub use credentials::contract::CredentialHarness;
 mod database;
 mod images;
 mod models;
@@ -88,15 +91,16 @@ impl Backend {
         })
     }
 
-    fn open_in_documents(documents: Result<std::path::PathBuf, String>) -> Self {
+    fn open_in_documents(documents: Result<std::path::PathBuf, String>, service: &str) -> Self {
         let directory = documents
             .map(|path| path.join("mizu-pairrank"))
             .map_err(|error| format!("ドキュメントの場所を取得できません: {error}"));
-        Self::open_with(directory, |_| {})
+        Self::open_with(directory, service, |_| {})
     }
 
     fn open_with(
         directory: Result<std::path::PathBuf, String>,
+        service: &str,
         mut checkpoint: impl FnMut(u8),
     ) -> Self {
         let directory = directory.and_then(|path| {
@@ -127,7 +131,7 @@ impl Backend {
             .and_then(|directory| {
                 verify(directory)?;
                 let database = database.as_ref().map_err(Clone::clone)?;
-                let images = ImageService::open(database)?;
+                let images = ImageService::open_for_app(database, service)?;
                 verify(directory)?;
                 Ok(images)
             })
@@ -493,8 +497,12 @@ fn propose_pair(
         .iter()
         .map(|item| (item.id, item.rating))
         .collect::<Vec<_>>();
-    let Some((mut a_id, mut b_id)) =
-        rating::select_pair(&ratings, &comparison.pair_counts, &excluded_pairs)?
+    let Some((mut a_id, mut b_id)) = rating::select_pair(
+        &ratings,
+        &comparison.pair_counts,
+        &comparison.recent_pairs,
+        &excluded_pairs,
+    )?
     else {
         return Ok(None);
     };
@@ -732,7 +740,10 @@ pub fn run() {
         )
         .setup(|app| {
             let documents = app.path().document_dir().map_err(|error| error.to_string());
-            app.manage(Backend::open_in_documents(documents));
+            app.manage(Backend::open_in_documents(
+                documents,
+                &app.config().identifier,
+            ));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -781,6 +792,8 @@ mod tests {
     use super::*;
     use std::path::Path;
 
+    const TEST_IDENTIFIER: &str = "dev.mizu.pairrank.test";
+
     #[tokio::test]
     async fn reports_without_images_work_when_image_storage_is_unavailable() {
         let (_directory, mut backend) = backend();
@@ -822,6 +835,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(serde_json::to_value(after).unwrap(), before);
+    }
+
+    #[test]
+    fn proposals_space_repeats_across_answers_and_reopening() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("test.sqlite3");
+        let mut database = Database::open(&path).unwrap();
+        let list = database.create_list("Repeated comparisons".into()).unwrap();
+        let list = database
+            .add_items(list.id, (1..=8).map(|i| i.to_string()).collect())
+            .unwrap();
+        let mut history = Vec::new();
+        for turn in 0..40 {
+            if turn == 16 {
+                drop(database);
+                database = Database::open(&path).unwrap();
+            }
+            let proposal = propose_pair(database.comparison_state(list.id).unwrap(), &[], None)
+                .unwrap()
+                .unwrap();
+            let (a, b) = (proposal.a.id, proposal.b.id);
+            let pair = (a.min(b), a.max(b));
+            assert!(
+                !history
+                    .iter()
+                    .rev()
+                    .take(7)
+                    .any(|previous| *previous == pair),
+                "{pair:?} repeated too soon after {history:?}"
+            );
+            history.push(pair);
+            // A consistent order with strong preferences for more distant items.
+            let answer = match a - b {
+                3.. => Preference::AStrong,
+                1..=2 => Preference::AWeak,
+                -2..=-1 => Preference::BWeak,
+                _ => Preference::BStrong,
+            };
+            database
+                .answer(list.id, a, b, answer, proposal.revision)
+                .unwrap();
+        }
     }
 
     #[test]
@@ -1463,7 +1518,7 @@ mod tests {
         let documents = root.path().join("Documents");
         std::fs::create_dir(&documents).unwrap();
         let storage = documents.join("mizu-pairrank");
-        let first = Backend::open_in_documents(Ok(documents.clone()));
+        let first = Backend::open_in_documents(Ok(documents.clone()), TEST_IDENTIFIER);
         let (list_id, _, image) = list_with_image(&first).await;
         let saved = first
             .database_job(move |db| {
@@ -1483,7 +1538,7 @@ mod tests {
         let image_contents = std::fs::read(storage.join("images").join(&image.path)).unwrap();
         drop(first);
 
-        let reopened = Backend::open_in_documents(Ok(documents));
+        let reopened = Backend::open_in_documents(Ok(documents), TEST_IDENTIFIER);
         let loaded = reopened
             .database_job(move |db| db.get_list(list_id))
             .await
@@ -1506,7 +1561,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let documents = root.path().join("Documents");
         std::fs::create_dir(&documents).unwrap();
-        let first = Backend::open_in_documents(Ok(documents.clone()));
+        let first = Backend::open_in_documents(Ok(documents.clone()), TEST_IDENTIFIER);
         let (list_id, item_id, image) = list_with_image(&first).await;
         let contents =
             std::fs::read(documents.join("mizu-pairrank/images").join(&image.path)).unwrap();
@@ -1529,7 +1584,7 @@ mod tests {
         assert_eq!(reset.items[0].image.as_ref().unwrap().path, image.path);
         drop(first);
 
-        let reopened = Backend::open_in_documents(Ok(documents));
+        let reopened = Backend::open_in_documents(Ok(documents), TEST_IDENTIFIER);
         let loaded = reopened
             .database_job(move |db| db.get_list(list_id))
             .await
@@ -1549,7 +1604,10 @@ mod tests {
 
     #[tokio::test]
     async fn documents_lookup_failure_stops_storage_initialization() {
-        let backend = Backend::open_in_documents(Err("document directory unavailable".into()));
+        let backend = Backend::open_in_documents(
+            Err("document directory unavailable".into()),
+            TEST_IDENTIFIER,
+        );
         let error = backend
             .database_job(|db| db.list_summaries())
             .await
@@ -1573,7 +1631,7 @@ mod tests {
         let storage = documents.join("mizu-pairrank");
         std::fs::write(&storage, b"existing file").unwrap();
 
-        let backend = Backend::open_in_documents(Ok(documents));
+        let backend = Backend::open_in_documents(Ok(documents), TEST_IDENTIFIER);
         let error = backend
             .database_job(|db| db.list_summaries())
             .await
@@ -1594,7 +1652,7 @@ mod tests {
             let root = tempfile::tempdir().unwrap();
             let app_data = root.path().join("app-data");
             let previous = root.path().join("previous-app-data");
-            let first = Backend::open_with(Ok(app_data.clone()), |_| {});
+            let first = Backend::open_with(Ok(app_data.clone()), TEST_IDENTIFIER, |_| {});
             first
                 .database
                 .lock()
@@ -1605,7 +1663,7 @@ mod tests {
                 .unwrap();
             drop(first);
             let contents = std::fs::read(app_data.join("pairrank.sqlite3")).unwrap();
-            let backend = Backend::open_with(Ok(app_data.clone()), |stage| {
+            let backend = Backend::open_with(Ok(app_data.clone()), TEST_IDENTIFIER, |stage| {
                 if stage == phase {
                     std::fs::rename(&app_data, &previous).unwrap();
                     std::fs::create_dir(&app_data).unwrap();
@@ -1633,7 +1691,7 @@ mod tests {
         let app_data = directory.path().join("app-data");
         std::fs::create_dir(&app_data).unwrap();
         std::fs::write(app_data.join("images"), b"ordinary file").unwrap();
-        let backend = Backend::open_with(Ok(app_data.clone()), |_| {});
+        let backend = Backend::open_with(Ok(app_data.clone()), TEST_IDENTIFIER, |_| {});
         assert!(backend.images.is_err());
         let list = backend
             .database_job(|database| database.create_list("Still usable".to_owned()))
@@ -1755,7 +1813,7 @@ mod tests {
     #[tokio::test]
     async fn startup_preserves_images_when_schema_is_upgraded_after_database_initialization() {
         let directory = tempfile::tempdir().unwrap();
-        let first = Backend::open_with(Ok(directory.path().to_owned()), |_| {});
+        let first = Backend::open_with(Ok(directory.path().to_owned()), TEST_IDENTIFIER, |_| {});
         let (_, _, image) = list_with_image(&first).await;
         let orphan = first
             .images
@@ -1769,12 +1827,13 @@ mod tests {
         drop(first);
 
         let mut expected_error = String::new();
-        let backend = Backend::open_with(Ok(directory.path().to_owned()), |stage| {
-            if stage == 1 {
-                (_, expected_error) =
-                    upgrade_to_future_schema(&directory.path().join("pairrank.sqlite3"));
-            }
-        });
+        let backend =
+            Backend::open_with(Ok(directory.path().to_owned()), TEST_IDENTIFIER, |stage| {
+                if stage == 1 {
+                    (_, expected_error) =
+                        upgrade_to_future_schema(&directory.path().join("pairrank.sqlite3"));
+                }
+            });
 
         assert_eq!(backend.images.as_ref().err(), Some(&expected_error));
         assert_eq!(

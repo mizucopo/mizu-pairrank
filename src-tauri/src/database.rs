@@ -39,6 +39,7 @@ pub struct ImageChange<T> {
 pub struct ComparisonState {
     pub list: ListState,
     pub pair_counts: HashMap<(i64, i64), u64>,
+    pub recent_pairs: Vec<(i64, i64)>,
 }
 
 #[derive(Clone)]
@@ -431,9 +432,26 @@ impl Database {
 
     pub fn comparison_state(&self, list_id: i64) -> Result<ComparisonState, String> {
         let transaction = self.read_transaction()?;
+        let list = read_list(&transaction, list_id)?;
+        // IDs are shared by all lists and undo leaves gaps. Count saved answers
+        // in this list, newest first, within the same snapshot as the ratings.
+        let window = list.items.len().saturating_sub(1) as i64;
+        let recent_pairs = transaction
+            .prepare(
+                "SELECT min(a_id, b_id), max(a_id, b_id) FROM comparisons
+                 WHERE list_id = ?1 ORDER BY id DESC LIMIT ?2",
+            )
+            .map_err(db_error)?
+            .query_map(params![list_id, window], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .map_err(db_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(db_error)?;
         Ok(ComparisonState {
-            list: read_list(&transaction, list_id)?,
+            list,
             pair_counts: read_pair_counts(&transaction, list_id)?,
+            recent_pairs,
         })
     }
 
@@ -3258,6 +3276,33 @@ mod tests {
     }
 
     #[test]
+    fn recent_pairs_follow_saved_answers_in_the_current_list_only() {
+        let mut database = memory_database();
+        let list = populated_list(&mut database, "first");
+        let list = database.add_items(list.id, vec!["C".into()]).unwrap();
+        let (a, b, c) = (list.items[0].id, list.items[1].id, list.items[2].id);
+        let recent = |db: &Database| db.comparison_state(list.id).unwrap().recent_pairs;
+        let first = database
+            .answer(list.id, b, a, Preference::Equal, list.revision)
+            .unwrap();
+        let other = populated_list(&mut database, "other");
+        answer_once(&mut database, &other);
+        let second = database
+            .answer(list.id, c, a, Preference::Equal, first.revision)
+            .unwrap();
+        assert_eq!(recent(&database), [(a, c), (a, b)]);
+
+        let third = database
+            .answer(list.id, b, c, Preference::Equal, second.revision)
+            .unwrap();
+        assert_eq!(recent(&database), [(b, c), (a, c)]);
+        database.undo_answer(list.id, third.revision).unwrap();
+        assert_eq!(recent(&database), [(a, c), (a, b)]);
+        database.reset_comparisons(list.id).unwrap();
+        assert!(recent(&database).is_empty());
+    }
+
+    #[test]
     fn failed_answer_does_not_save_partial_ratings_history_or_revision() {
         let mut database = memory_database();
         let state = populated_list(&mut database, "test");
@@ -4147,11 +4192,13 @@ mod tests {
             observed.pair_counts.is_empty(),
             "pair counts must come from the same pre-answer snapshot as the list"
         );
+        assert!(observed.recent_pairs.is_empty());
 
         let next = reader.comparison_state(list_id).unwrap();
         assert_eq!(next.list.revision, revision + 1);
         assert_eq!(next.list.comparison_count, 1);
         assert_eq!(next.pair_counts, HashMap::from([((a.min(b), a.max(b)), 1)]));
+        assert_eq!(next.recent_pairs, [(a.min(b), a.max(b))]);
     }
 
     #[test]
