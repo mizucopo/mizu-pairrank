@@ -5,6 +5,8 @@ export const messagesEn: Record<string, string> = {
   "タグ名を入力してください。": "Enter a tag name.",
   "出力する表は 50 MiB 以内にしてください。画像を含めずに再試行できます。":
     "Reports must be 50 MiB or smaller. Try again without images.",
+  "出力する表は 50 MiB 以内にしてください。タグで絞り込んで再試行できます。":
+    "Reports must be 50 MiB or smaller. Filter by tag and try again.",
   "リストをエクスポートしました。": "List exported.",
   "新しいリストとしてインポートしました。": "Imported as a new list.",
   "名前を入力してください。": "Enter a name.",
@@ -79,6 +81,11 @@ export const messagesEn: Record<string, string> = {
   "{count} 項目 · {comparisons} 回の比較": "{count} items · {comparisons} comparisons",
   "表示: {count} 項目": "Showing: {count} items",
   "選択したタグ: {tags}（すべて一致）": "Selected tags: {tags} (match all)",
+  なし: "None",
+  "絞り込み: {tags}": "Filter: {tags}",
+  "絞り込み: {tags}（すべて一致）": "Filter: {tags} (match all)",
+  "{rank}位: {name}（Tier {tier}、タグ: {tags}）":
+    "Rank {rank}: {name} (Tier {tier}, tags: {tags})",
   "PDFで表示できない文字があります: {character}。HTML形式でエクスポートしてください。":
     "This character cannot be displayed in PDF: {character}. Export as HTML instead.",
   Aが大好き: "Strongly prefer A",

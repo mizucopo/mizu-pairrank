@@ -311,6 +311,7 @@ async fn save_report(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
         let label = match format {
             ReportFormat::Html => "HTML レポート / Report",
             ReportFormat::Pdf => "PDF レポート / Report",
+            ReportFormat::Markdown => "Markdown レポート / Report",
         };
         let Some(file) = app
             .dialog()

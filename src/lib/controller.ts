@@ -19,7 +19,7 @@ import type {
   SearchProvider,
   SearchSettings,
 } from "./types.js";
-import { createReport, matchingItems, reportHtml, reportPdf } from "./report.js";
+import { createReport, matchingItems, reportHtml, reportMarkdown, reportPdf } from "./report.js";
 
 export type { BulkImageRun } from "./bulk-image-registration.js";
 
@@ -688,6 +688,7 @@ export class AppController {
   setReportFormat(format: ReportFormat): void {
     if (this.state.busy || this.state.modal?.kind !== "export-report") return;
     this.state.reportFormat = format;
+    if (format === "markdown") this.state.exportIncludeImages = false;
     this.changed();
   }
 
@@ -697,27 +698,36 @@ export class AppController {
     if (!list || modal?.kind !== "export-report" || this.state.view !== modal.view) return;
     const tags = [...this.state.selectedTagIds];
     const format = this.state.reportFormat;
-    const imageIds = this.state.exportIncludeImages
-      ? matchingItems(list.items, tags)
-          .filter((item) => item.image)
-          .map((item) => item.id)
-      : [];
+    const imageIds =
+      format !== "markdown" && this.state.exportIncludeImages
+        ? matchingItems(list.items, tags)
+            .filter((item) => item.image)
+            .map((item) => item.id)
+        : [];
     await this.perform(async () => {
       const images = await this.api
         .reportImages(list.id, list.revision, imageIds)
         .catch((error: unknown) => this.handleListError(list.id, error));
       const report = createReport(list, modal.view, tags, images);
       const bytes =
-        format === "html" ? new TextEncoder().encode(reportHtml(report)) : await reportPdf(report);
+        format === "pdf"
+          ? await reportPdf(report)
+          : new TextEncoder().encode(
+              format === "markdown" ? reportMarkdown(report) : reportHtml(report),
+            );
       if (bytes.length > 50 * 1024 * 1024)
         throw new Error(
-          t("出力する表は 50 MiB 以内にしてください。画像を含めずに再試行できます。"),
+          t(
+            format === "markdown"
+              ? "出力する表は 50 MiB 以内にしてください。タグで絞り込んで再試行できます。"
+              : "出力する表は 50 MiB 以内にしてください。画像を含めずに再試行できます。",
+          ),
         );
       if (!(await this.api.saveReport(format, bytes, modal.view))) return;
       this.state.modal = null;
       this.state.notice = t("{view}を {format} で出力しました。", {
         view: t(modal.view === "ranking" ? "ランキング" : "Tier 表"),
-        format: format.toUpperCase(),
+        format: format === "markdown" ? "Markdown" : format.toUpperCase(),
       });
     });
   }
