@@ -18,6 +18,12 @@ const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 const MAX_MODELS_BYTES: usize = 2 * 1024 * 1024;
 const MAX_ERROR_BYTES: usize = 64 * 1024;
 const MAX_RESULTS: usize = 30;
+const MODEL_UNAVAILABLE: &str =
+    "で画像検索を利用できません。モデルへのアクセス権を確認するか、別のモデルを指定してください。";
+
+pub(crate) fn model_unavailable(message: &str) -> bool {
+    message.starts_with("OpenAIのモデル「") && message.contains(MODEL_UNAVAILABLE)
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -240,7 +246,8 @@ impl OpenAiClient {
         }
     }
 
-    pub(crate) async fn search(&self, query: &str) -> Result<Vec<CandidateSeed>, String> {
+    #[cfg(test)]
+    async fn search(&self, query: &str) -> Result<Vec<CandidateSeed>, String> {
         if query.trim().is_empty()
             || query.chars().count() > 400
             || query.split_whitespace().count() > 50
@@ -249,11 +256,20 @@ impl OpenAiClient {
         }
         let settings = self.settings().await?;
         let secret = self.authorization(settings.auth_mode).await?;
-        let request = search_request(&settings.model, &secret, query)?;
+        self.search_authorized(query, &settings, &secret).await
+    }
+
+    pub(crate) async fn search_authorized(
+        &self,
+        query: &str,
+        settings: &OpenAiSettings,
+        secret: &str,
+    ) -> Result<Vec<CandidateSeed>, String> {
+        let request = search_request(&settings.model, secret, query)?;
         let response = self.transport.send(request, MAX_RESPONSE_BYTES).await?;
         let context = ErrorContext {
-            settings: &settings,
-            secret: &secret,
+            settings,
+            secret,
             status: response.status,
             request_id: response.request_id.as_deref(),
         };
@@ -391,7 +407,7 @@ impl ErrorContext<'_> {
             _ if self.status == StatusCode::TOO_MANY_REQUESTS || code == Some("rate_limit_exceeded") =>
                 "OpenAIのリクエスト上限に達しました。時間をおいて再試行してください。".to_owned(),
             _ if (self.settings.auth_mode == OpenAiAuthMode::Api && self.status == StatusCode::FORBIDDEN) || self.status == StatusCode::NOT_FOUND || model_failure(error, code, param) =>
-                format!("OpenAIのモデル「{}」で画像検索を利用できません。モデルへのアクセス権を確認するか、別のモデルを指定してください。", self.settings.model),
+                format!("OpenAIのモデル「{}」{MODEL_UNAVAILABLE}", self.settings.model),
             _ if self.settings.auth_mode == OpenAiAuthMode::Chatgpt && self.status == StatusCode::FORBIDDEN =>
                 "ChatGPTプランの利用が権限・ポリシーまたは提供地域の制限で許可されませんでした。選択したアカウント・ワークスペースとアプリの利用許可を確認してください。".to_owned(),
             _ => "OpenAIの画像検索を完了できませんでした。再試行してください。".to_owned(),
@@ -1030,6 +1046,7 @@ mod tests {
                     let (client, transport) = client(credentials.clone(), vec![response]);
                     let failure = client.search("cats").await.err().unwrap();
                     assert!(failure.contains(expected), "{failure}");
+                    assert!(crate::images::is_connection_error(&failure));
                     assert!(failure.contains("ChatGPTプラン"));
                     assert!(failure.contains(code));
                     assert!(failure.contains(&format!("param={param}")));
@@ -1088,6 +1105,7 @@ mod tests {
                 );
                 let failure = client.search("cats").await.err().unwrap();
                 assert!(failure.contains("future-unlisted-model"), "{failure}");
+                assert!(crate::images::is_connection_error(&failure));
                 assert!(failure.contains("別のモデル"));
             }
         }
@@ -1096,6 +1114,7 @@ mod tests {
             vec![response(403, b"not-json".to_vec())],
         );
         let failure = client.search("cats").await.err().unwrap();
+        assert!(crate::images::is_connection_error(&failure));
         assert!(failure.contains("future-unlisted-model"));
         assert!(failure.contains("別のモデル"));
     }

@@ -1028,22 +1028,113 @@ dialog::backdrop {
   font-size: 0.7rem;
   color: var(--muted);
 }
+.settings-language {
+  max-width: 15rem;
+  margin: 20px 0 24px;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.settings-grid h2 {
+  margin-bottom: 2px;
+  font-size: 1.25rem;
+}
 .settings-card {
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 20px;
+  padding: 12px clamp(14px, 2.4vw, 24px);
   background: #fff;
-  margin-top: 20px;
 }
-.settings-card .section-heading {
-  margin-top: 0;
+.settings-card h3 {
+  font-size: 1.12rem;
+  margin-bottom: 8px;
 }
-.settings-card p {
+.settings-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 0.4rem;
+}
+.settings-label label {
+  margin: 0;
+}
+.settings-label button {
   font-size: 0.8rem;
+  padding: 0 0.3rem;
 }
-.settings-card .small {
-  font-size: 0.7rem;
+.openai-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  margin-bottom: 10px;
+}
+.openai-options > div {
+  flex: 2 1 12rem;
+  min-width: 0;
+}
+.openai-options > div:last-child {
+  flex: 3 1 18rem;
+}
+.connection-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(48px, 23%);
+  gap: 10px;
+  align-items: center;
   overflow-wrap: anywhere;
+}
+.connection-test {
+  display: grid;
+  place-items: center;
+  align-self: stretch;
+  background: #eaf4ee;
+  border-color: #acceb9;
+  color: var(--accent);
+}
+.connection-test:hover {
+  background: #dceee2;
+}
+.connection-test:disabled {
+  opacity: 1;
+  background: #f5f6f4;
+  border-color: var(--line);
+  color: var(--muted);
+}
+.settings-card input[aria-invalid="true"] {
+  border-color: #c52020;
+  box-shadow: inset 0 0 0 1px #c52020;
+  background: #fff6f6;
+}
+.connection-status {
+  font-size: 0.83rem;
+  color: var(--accent);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.connection-status:not(:empty) {
+  margin-top: 4px;
+}
+.connection-status[role="alert"] {
+  color: #b01e1e;
+}
+.settings-card .form-actions {
+  flex-wrap: wrap;
+}
+.settings-grid > p,
+.search-help p {
+  margin: 0;
+}
+.search-help {
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+.search-help summary {
+  cursor: pointer;
+}
+.search-help p {
+  margin-top: 0.5rem;
 }
 .badge {
   color: #8c9485;

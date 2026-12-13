@@ -1,8 +1,7 @@
 export const viewEn: Record<string, string> = {
-  接続を確認: "Check connection",
-  "検索するには、まず「接続を確認」を押してください。":
-    "Before searching, select “Check connection”.",
-  "検索設定でキーや接続を設定してください。": "Set up your key or connection in search settings.",
+  設定を読み込む: "Load settings",
+  "検索するには、まず保存済みの設定を読み込んでください。":
+    "Before searching, load your saved settings.",
   " / {count} 回": " / {count} answers",
   "/ 1位": "/ 1 place",
   "1行に1項目。画像は追加後に選べます。":
@@ -10,8 +9,6 @@ export const viewEn: Record<string, string> = {
   "APIの都度課金が適用されます。ChatGPTプランとは別の料金です。platform.openai.com でAPIキーを取得できます。":
     "Pay-as-you-go API charges apply, separately from your ChatGPT plan. Get an API key at platform.openai.com.",
   APIキー: "API key",
-  "APIキーはこの端末の資格情報ストアに保存されます。画像検索を設定しなくても、手動登録・画像なしで比較できます。":
-    "API keys are stored in this device's credential store. You can add images manually or compare without images even if image search is not configured.",
   APIキーを入力: "Enter an API key",
   "API（都度課金）": "API (pay as you go)",
   "ChatGPTに接続してください。": "Connect to ChatGPT.",
@@ -36,8 +33,7 @@ export const viewEn: Record<string, string> = {
   "{name} の名前を変更": "Rename {name}",
   "{name} の画像": "Image for {name}",
   "{name} を削除": "Delete {name}",
-  "{site} でAPIキーを取得できます。各サービスの料金・利用制限が適用されます。":
-    "Get an API key at {site}. Each service's pricing and usage limits apply.",
+  "{site} でAPIキーを取得できます。": "Get an API key at {site}.",
   "{tier} Tier の項目": "Items in tier {tier}",
   "{view}を出力": "Export {view}",
   "{visible} / {total} 件表示": "Showing {visible} / {total} items",
@@ -95,6 +91,8 @@ export const viewEn: Record<string, string> = {
   ファイルから登録: "Choose a local file",
   ファイルを選ぶ: "Choose file",
   ファイル形式: "File format",
+  "プラグのボタンで疎通テストを行うと、成功したサービスを画像検索に使えます。テストにも各サービスの料金・利用制限が適用されます。":
+    "Use the plug button to test the connection. Only services that pass the test are available for image search. The service's fees and usage limits also apply to the test.",
   マイリスト: "My lists",
   "モデル: {model}": "Model: {model}",
   モデルID: "Model ID",
@@ -115,11 +113,9 @@ export const viewEn: Record<string, string> = {
   "・": "·",
   "一括処理が完了しました。": "Bulk processing complete.",
   一括登録を開始: "Start adding images",
-  "一覧にないモデルも直接入力して保存できます。一覧への掲載は画像検索への対応を保証しません。一覧は保存済みの取得方法で取得するため、取得方法を変更したら先に保存してください。保存した取得方法とモデルは次の検索に適用されます。":
-    "You can enter and save models not shown in the list. A listed model is not guaranteed to support image search. The list uses the saved access method, so save changes to that method before refreshing. The saved method and model apply to the next search.",
+  "一覧にないモデルも直接入力して保存できます。一覧への掲載は画像検索への対応を保証しません。":
+    "You can enter and save models not shown in the list. A listed model is not guaranteed to support image search.",
   作成: "Create",
-  "表示言語と画像検索サービスを設定してください。":
-    "Configure the display language and image search services.",
   "例：好きなゲーム": "Example: Favorite games",
   保存: "Save",
   保存先を選ぶ: "Choose destination",
@@ -127,7 +123,6 @@ export const viewEn: Record<string, string> = {
   "保存済みのアカウントへ切り替えます。モデルIDと取得方法は変わりません。":
     "Switch to a saved account. The model ID and access method will stay the same.",
   保存済みアカウント: "Saved account",
-  "保存済みキー・接続を確認": "Check saved keys and connections",
   保留した比較を再開: "Resume skipped comparisons",
   停止: "Stop",
   "停止しました。": "Stopped.",
@@ -143,13 +138,9 @@ export const viewEn: Record<string, string> = {
   削除: "Delete",
   削除する: "Delete",
   取得方法: "Access method",
-  取得方法とモデルを保存: "Save access method and model",
-  "取得方法の変更は未保存です。検索には保存済みの{method}を使います。":
-    "Access method changes are not saved. Searches will use the saved {method}.",
   名前: "Name",
   名前の一部を入力: "Enter part of a name",
   名前を変更: "Rename",
-  変更する場合は新しいキーを入力: "Enter a new key to change it",
   変更を保存: "Save changes",
   "好き、を並べよう。": "Put your favorites in order.",
   "好みの順番が落ち着きました。いつでも比較を続けられます。":
@@ -160,8 +151,8 @@ export const viewEn: Record<string, string> = {
   情報が足りないのでスキップ: "Skip: not enough information",
   "情報を確認できたら、保留を解除してもう一度比較できます。":
     "Once you have more information, you can resume the skipped comparisons.",
+  接続できました: "Connection successful",
   接続を解除: "Disconnect",
-  "接続状態を確認できませんでした。": "Could not check the connection status.",
   "推定評価の高い順。評価が同じ場合は登録順です。":
     "Sorted by estimated rating, with ties ordered by when items were added.",
   新しいタグ名: "New tag name",
@@ -172,16 +163,14 @@ export const viewEn: Record<string, string> = {
   最初のリストを作成: "Create your first list",
   "最大 σ": "Maximum σ",
   未登録画像を一括登録: "Add all missing images",
-  未確認: "Not checked",
-  未設定: "Not configured",
   未評価: "Not rated",
   "条件に一致する項目はありません。検索条件を変更してください。":
     "No items match. Try changing your filters.",
   条件を解除: "Clear filters",
   検索: "Search",
+  検索サービスとAPIキーの取得先: "Search services and where to get API keys",
   "検索したWebページから代表画像を取得します。":
     "Retrieve representative images from web search results.",
-  "検索の接続状態は{status}です。": "Search connection status: {status}.",
   "検索の接続状態を確認できません: {error}": "Could not check the search connection: {error}",
   検索元: "Search provider",
   "検索元: {provider}": "Search provider: {provider}",
@@ -217,17 +206,20 @@ export const viewEn: Record<string, string> = {
   画像を表示できません: "Could not display image",
   "画像未登録 {count} 件": "{count} items without images",
   画像未登録だけ表示: "Only show items without images",
+  画像検索: "Image search",
   画像検索に戻る: "Return to image search",
   "画像検索のAPIキーを安全に保存・読み出すため、OSの資格情報ストアを使います。macOSではキーチェーンの確認が出ることがあります。":
     "The OS credential store is used to securely save and read image search API keys. macOS may ask for Keychain access.",
   "画像検索を使わなくても、比較やファイルからの画像登録を続けられます。":
     "You can still compare items and add images from files without using image search.",
   画像登録の進捗: "Image progress",
+  疎通テスト: "Test connection",
   登録した項目: "Your items",
   直前の回答を取り消す: "Undo last answer",
   "直感で選んで大丈夫。キーボードの1〜5でも回答できます。":
     "Go with your instinct. You can also answer with keys 1–5.",
   確認できません: "Could not check",
+  "確認中…": "Testing…",
   終了判定に必要な履歴: "History needed to assess ranking stability",
   "表を作成・保存しています…": "Creating and saving the report…",
   表を出力: "Export report",
@@ -236,9 +228,6 @@ export const viewEn: Record<string, string> = {
   表示言語: "Display language",
   複製: "Duplicate",
   設定: "Settings",
-  設定済み: "Configured",
-  "設定済みの検索元がまだ確認できていません。":
-    "No configured search providers have been confirmed yet.",
   評価: "Rating",
   "評価せずに保留します。他の比較に{count}回答すると再び候補になります。":
     "Put this pair on hold without rating it. It becomes available again after {count} other answers.",

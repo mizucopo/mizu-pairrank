@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { SearchConnectionError } from "../../src/lib/types.js";
 import { api } from "../../src/lib/api.js";
 import type { ReportFormat, ReportView } from "../../src/lib/types.js";
 
@@ -9,8 +10,10 @@ describe("report IPC transport", () => {
   it.each<[ReportView, ReportFormat]>([
     ["ranking", "html"],
     ["ranking", "pdf"],
+    ["ranking", "markdown"],
     ["tier", "html"],
     ["tier", "pdf"],
+    ["tier", "markdown"],
   ])("passes raw bytes with the %s view and %s format metadata", async (view, format) => {
     const bytes = new Uint8Array(new ArrayBuffer(16), 3, 5);
     bytes.set([37, 80, 68, 70, 45]);
@@ -41,6 +44,11 @@ describe("OpenAI IPC transport", () => {
     await api.disconnectChatGpt();
     await api.openChatGptUsage();
     await api.setApiKey("openai", "test-key");
+    await api.testSearchConnection("openai", {
+      model: "unlisted-model",
+      authMode: "chatgpt",
+      profileId: "profile-a",
+    });
     await api.searchImages("openai", "りんご");
     await api.autoRegisterImage(1, 10, "openai");
     expect(transport.mock.calls.map(([command, payload]) => [command, payload])).toEqual([
@@ -52,8 +60,27 @@ describe("OpenAI IPC transport", () => {
       ["disconnect_chatgpt", {}],
       ["open_chatgpt_usage", {}],
       ["set_api_key", { provider: "openai", key: "test-key" }],
+      [
+        "test_search_connection",
+        {
+          provider: "openai",
+          expectedOpenai: { model: "unlisted-model", authMode: "chatgpt", profileId: "profile-a" },
+        },
+      ],
       ["search_images", { provider: "openai", query: "りんご" }],
       ["auto_register_image", { listId: 1, itemId: 10, provider: "openai" }],
     ]);
   });
+});
+
+it("distinguishes lost authorization from a transient search failure", async () => {
+  const transport = vi
+    .fn()
+    .mockRejectedValueOnce({ message: "access denied", connectionInvalid: true })
+    .mockRejectedValueOnce({ message: "offline", connectionInvalid: false })
+    .mockRejectedValueOnce({ message: "unauthorized", connectionInvalid: true });
+  vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: transport } });
+  await expect(api.searchImages("brave", "query")).rejects.toBeInstanceOf(SearchConnectionError);
+  await expect(api.autoRegisterImage(1, 2, "ollama")).rejects.toThrow("offline");
+  await expect(api.openAiModels()).rejects.toBeInstanceOf(SearchConnectionError);
 });

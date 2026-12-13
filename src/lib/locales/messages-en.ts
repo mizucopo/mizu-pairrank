@@ -1,10 +1,19 @@
 export const messagesEn: Record<string, string> = {
+  "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。":
+    "Could not save settings. Check your input and credential store.",
+  保存済みの設定を読み込む: "Load saved settings",
+  "検索設定でキーや接続を設定し、疎通テストを実行してください。":
+    "Configure a key or account in search settings and test the connection.",
+  "疎通テストに成功した検索元を選択してください。":
+    "Choose a provider that passed the connection test.",
   "リストが変更されました。リストを選択するか、新しく作成してください。":
     "The lists have changed. Select a list or create a new one.",
   "画像登録の結果を確認できませんでした。": "Could not confirm the image registration result.",
   "タグ名を入力してください。": "Enter a tag name.",
   "出力する表は 50 MiB 以内にしてください。画像を含めずに再試行できます。":
     "Reports must be 50 MiB or smaller. Try again without images.",
+  "出力する表は 50 MiB 以内にしてください。タグで絞り込んで再試行できます。":
+    "Reports must be 50 MiB or smaller. Filter by tag and try again.",
   "リストをエクスポートしました。": "List exported.",
   "新しいリストとしてインポートしました。": "Imported as a new list.",
   "名前を入力してください。": "Enter a name.",
@@ -17,16 +26,9 @@ export const messagesEn: Record<string, string> = {
     "Last answer undone. You can answer the same pair again.",
   "検索語は1〜400文字、50語以内で入力してください。":
     "Enter a search query of 1–400 characters and no more than 50 words.",
-  "保存済みの接続状態を確認するか、検索設定で取得方法と認証を設定してください。":
-    "Check the saved connection or configure the method and authentication in search settings.",
-  "保存済みキーを確認するか、検索設定でAPIキーを登録してください。":
-    "Check the saved key or add an API key in search settings.",
   "APIキーの形式が正しくありません。": "The API key format is invalid.",
   "APIキーを削除しました。": "API key removed.",
-  "APIキーを保存しました。": "API key saved.",
   "OpenAIのモデルIDを入力してください。": "Enter an OpenAI model ID.",
-  "OpenAIの取得方法とモデルIDを保存しました。次の検索に適用されます。":
-    "OpenAI method and model ID saved. They will apply to the next search.",
   "ChatGPTの接続状態を更新しました。": "ChatGPT connection status updated.",
   "保存済みのChatGPTアカウントを選択しました。": "Saved ChatGPT account selected.",
   "資格情報を読み取れませんでした。": "Could not read credentials.",
@@ -79,6 +81,11 @@ export const messagesEn: Record<string, string> = {
   "{count} 項目 · {comparisons} 回の比較": "{count} items · {comparisons} comparisons",
   "表示: {count} 項目": "Showing: {count} items",
   "選択したタグ: {tags}（すべて一致）": "Selected tags: {tags} (match all)",
+  なし: "None",
+  "絞り込み: {tags}": "Filter: {tags}",
+  "絞り込み: {tags}（すべて一致）": "Filter: {tags} (match all)",
+  "{rank}位: {name}（Tier {tier}、タグ: {tags}）":
+    "Rank {rank}: {name} (Tier {tier}, tags: {tags})",
   "PDFで表示できない文字があります: {character}。HTML形式でエクスポートしてください。":
     "This character cannot be displayed in PDF: {character}. Export as HTML instead.",
   Aが大好き: "Strongly prefer A",
