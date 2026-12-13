@@ -312,7 +312,7 @@ impl CredentialHarness {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use CredentialKind::{ApiKey, ChatGptHost, ChatGptSession, OpenAiSettings};
+    use CredentialKind::{ApiKey, ChatGptHost, ChatGptSession, OpenAiSettings, SearchVerification};
 
     #[test]
     fn all_purposes_restore_in_one_scope_and_only_current_items_disappear() {
@@ -324,6 +324,9 @@ mod tests {
             (OpenAiSettings, "model-settings"),
             (ChatGptHost, "host"),
             (ChatGptSession, session.as_str()),
+            (SearchVerification(SearchProvider::Brave), "brave-check"),
+            (SearchVerification(SearchProvider::Ollama), "ollama-check"),
+            (SearchVerification(SearchProvider::Openai), "openai-check"),
         ];
         for windows in [false, true] {
             let mut store =
@@ -332,8 +335,8 @@ mod tests {
                 assert!(store.credentials.get(kind).unwrap().is_none());
                 store.credentials.set(kind, value).unwrap();
             }
-            // Five normal passwords, one manifest and 52 raw parts on Windows.
-            let current = if windows { 5 + 1 + 52 } else { 1 };
+            // Eight normal passwords, one manifest and 52 raw parts on Windows.
+            let current = if windows { 8 + 1 + 52 } else { 1 };
             assert_eq!(store.item_count(), current + 1);
             {
                 let state = store.state.lock().unwrap();

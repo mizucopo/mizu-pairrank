@@ -1,5 +1,13 @@
 // Exact native error messages only. Never apply this dictionary to user content.
 export const backendEn: Record<string, string> = {
+  "選択したモデルで画像検索を利用できません。": "Image search is unavailable for this model.",
+  "画像検索の設定で疎通テストを実行してください。":
+    "Run a connection test in image search settings.",
+  "接続設定が変更されました。もう一度疎通テストを実行してください。":
+    "The connection settings changed. Test the connection again.",
+  "疎通テストの結果を保存できませんでした。": "Could not save the connection test result.",
+  "疎通テストに失敗しました。通信状態や接続設定を確認してください。":
+    "Connection test failed. Check your network and connection settings.",
   "保存先がありません。": "No storage location is available.",
   "保存データのファイル名がありません。": "The saved data has no file name.",
   "インポートする画像と項目の数が一致しません。":
@@ -104,6 +112,8 @@ export const backendEn: Record<string, string> = {
     "Images exceed 50 MiB. Try again without images.",
   "レポートは50MiBまで保存できます。画像なしで再試行してください。":
     "Reports can be up to 50 MiB. Try again without images.",
+  "レポートは50MiBまで保存できます。タグで絞り込んで再試行してください。":
+    "Reports can be up to 50 MiB. Filter by tag and try again.",
   "レポートの形式が正しくありません。ランキングを読み直して再試行してください。":
     "The report format is invalid. Reload the ranking and try again.",
   "レポートを保存できませんでした。保存先の権限と空き容量を確認してください。":

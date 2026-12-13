@@ -32,7 +32,7 @@ const templates: readonly [RegExp, string][] = [
     "Names must be no more than $1 characters, not just whitespace, and contain no control characters.",
   ],
   [
-    /^保存先の拡張子は \.(zip|html|pdf) にしてください。$/,
+    /^保存先の拡張子は \.(zip|html|pdf|md) にしてください。$/,
     "Use the .$1 extension for the destination file.",
   ],
   [
