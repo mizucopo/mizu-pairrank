@@ -26,6 +26,18 @@ use tauri_plugin_dialog::DialogExt;
 
 const MAX_IMAGE_RESPONSES: usize = 4;
 
+#[cfg(test)]
+const PREVIOUS_IDENTIFIER: &str = "dev.mizu.pairrank";
+#[cfg(test)]
+const TEST_IDENTIFIER: &str = "dev.mizu.mizu-pairrank.test";
+
+#[cfg(test)]
+fn configured_identifier() -> String {
+    let config: serde_json::Value =
+        serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+    config["identifier"].as_str().unwrap().to_owned()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 enum AutoImageOutcome {
@@ -888,8 +900,6 @@ mod tests {
     use super::*;
     use std::path::Path;
 
-    const TEST_IDENTIFIER: &str = "dev.mizu.pairrank.test";
-
     #[test]
     fn closing_waits_for_queued_saves_and_stays_open_on_failure() {
         let mut state = SettingsClose::default();
@@ -1625,12 +1635,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn documents_storage_preserves_rankings_and_images_after_restart() {
+    async fn documents_storage_preserves_rankings_and_images_across_identifier_change() {
         let root = tempfile::tempdir().unwrap();
         let documents = root.path().join("Documents");
         std::fs::create_dir(&documents).unwrap();
         let storage = documents.join("mizu-pairrank");
-        let first = Backend::open_in_documents(Ok(documents.clone()), TEST_IDENTIFIER);
+        let first = Backend::open_in_documents(Ok(documents.clone()), PREVIOUS_IDENTIFIER);
         let (list_id, _, image) = list_with_image(&first).await;
         let saved = first
             .database_job(move |db| {
@@ -1650,7 +1660,9 @@ mod tests {
         let image_contents = std::fs::read(storage.join("images").join(&image.path)).unwrap();
         drop(first);
 
-        let reopened = Backend::open_in_documents(Ok(documents), TEST_IDENTIFIER);
+        let identifier = configured_identifier();
+        assert_ne!(identifier, PREVIOUS_IDENTIFIER);
+        let reopened = Backend::open_in_documents(Ok(documents), &identifier);
         let loaded = reopened
             .database_job(move |db| db.get_list(list_id))
             .await
