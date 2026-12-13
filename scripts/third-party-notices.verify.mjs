@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
@@ -175,7 +176,7 @@ test("rejects changed bundles and unreviewed package inventories", (t) => {
   assert.throws(() => generateNotices(root), /package inventory differs/);
 });
 
-test("shipping inputs retain both OFLs and the complete NOTICE on Windows and macOS", () => {
+test("Windows, Linux and macOS ship both OFLs and the complete NOTICE", (t) => {
   const files = ["NotoSansJP-OFL.txt", "NotoEmoji-OFL.txt", "THIRD_PARTY_NOTICES.txt"];
   const config = JSON.parse(readFileSync(resolve(repository, "src-tauri/tauri.conf.json"), "utf8"));
   assert.deepEqual(
@@ -183,15 +184,29 @@ test("shipping inputs retain both OFLs and the complete NOTICE on Windows and ma
     Object.fromEntries(files.map((name) => [`../src/assets/${name}`, `licenses/${name}`])),
   );
   const workflow = readFileSync(resolve(repository, ".github/workflows/tauri-build.yml"), "utf8");
-  const windows = workflow
-    .split("Create Windows distribution ZIP")[1]
-    .split("Create macOS distribution ZIP")[0];
-  assert.deepEqual(
-    [...windows.matchAll(/"src\/assets\/([^"]+)"/g)].map((match) => match[1]),
-    files,
-  );
-  for (const name of files)
-    assert.ok(readFileSync(resolve(repository, "src/assets", name)).length > 0);
-  assert.match(workflow, /Contents\/Resources\/licenses\/\$license/);
-  assert.match(workflow, /cmp -s "src\/assets\/\$license" "\$resource"/);
+  assert.match(workflow, /tauri-licenses\.py stage \$staging/);
+  assert.match(workflow, /tauri-licenses\.py stage "\$staging"/);
+  assert.match(workflow, /tauri-licenses\.py verify ".*Contents\/Resources\/licenses"/);
+
+  const root = mkdtempSync(resolve(tmpdir(), "pairrank-distribution-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const stage = resolve(root, "distribution");
+  const run = (action) =>
+    execFileSync(
+      process.platform === "win32" ? "python" : "python3",
+      ["-I", ".github/scripts/tauri-licenses.py", action, stage],
+      { cwd: repository, stdio: "pipe" },
+    );
+  run("stage");
+  assert.deepEqual(readdirSync(stage).sort(), [...files].sort());
+  for (const name of files) {
+    const expected = readFileSync(resolve(repository, "src/assets", name));
+    assert.ok(expected.length > 0);
+    assert.deepEqual(readFileSync(resolve(stage, name)), expected);
+  }
+  run("verify");
+  writeFileSync(resolve(stage, files[0]), "wrong license");
+  assert.throws(() => run("verify"), /Missing or different bundled license/);
+  rmSync(resolve(stage, files[0]));
+  assert.throws(() => run("verify"), /Missing or different bundled license/);
 });
