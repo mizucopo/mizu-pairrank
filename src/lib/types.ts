@@ -3,7 +3,7 @@ export type SearchProvider = "brave" | "ollama" | "openai";
 export type OpenAiAuthMode = "api" | "chatgpt";
 export type AutoRegisterOutcome = "registered" | "skipped" | "unavailable";
 export type ReportView = "ranking" | "tier";
-export type ReportFormat = "html" | "pdf";
+export type ReportFormat = "html" | "pdf" | "markdown";
 export type Rating = { mu: number; sigma: number };
 export type ImageAsset = { path: string; sourceUrl: string | null };
 export type Tag = { id: number; listId: number; name: string };
@@ -54,7 +54,10 @@ export type ChatGptProfile = {
   connected: boolean;
   sharing: boolean;
 };
+export class SearchConnectionError extends Error {}
+
 export type SearchSettings = {
+  verifiedProviders: SearchProvider[];
   braveConfigured: boolean;
   ollamaConfigured: boolean;
   openaiConfigured: boolean;
@@ -105,8 +108,15 @@ export type AppApi = {
   answer: (pair: PairProposal, preference: Preference) => Promise<ListState>;
   undoAnswer: (listId: number, expectedRevision: number) => Promise<ListState>;
   searchSettings: () => Promise<SearchSettings>;
+  testSearchConnection: (
+    provider: SearchProvider,
+    expectedOpenai: { model: string; authMode: OpenAiAuthMode; profileId: string | null } | null,
+  ) => Promise<void>;
   setApiKey: (provider: SearchProvider, key: string) => Promise<void>;
-  saveOpenAiSettings: (model: string, authMode: OpenAiAuthMode) => Promise<void>;
+  saveOpenAiSettings: (
+    model: string | null,
+    authMode: OpenAiAuthMode | null,
+  ) => Promise<[string, OpenAiAuthMode]>;
   openAiModels: () => Promise<string[]>;
   connectChatGpt: (newAccount: boolean) => Promise<void>;
   selectChatGptProfile: (profileId: string) => Promise<void>;

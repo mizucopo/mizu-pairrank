@@ -4,13 +4,16 @@ use std::collections::BTreeMap;
 
 pub(super) const BUNDLE_ACCOUNT: &str = "credentials-v1";
 
-pub(super) const ACCOUNTS: [&str; 6] = [
+pub(super) const ACCOUNTS: [&str; 9] = [
     "brave-image-search",
     "ollama-web-search",
     "openai-image-search",
     "openai-image-search-settings",
     "chatgpt-image-search-host",
     "chatgpt-image-search-session",
+    "brave-search-verification",
+    "ollama-search-verification",
+    "openai-search-verification",
 ];
 
 #[derive(Default, Deserialize, Serialize)]

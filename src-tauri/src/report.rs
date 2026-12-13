@@ -20,6 +20,7 @@ const VIEW_HEADER: &str = "x-pairrank-report-view";
 pub enum ReportFormat {
     Html,
     Pdf,
+    Markdown,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,7 @@ pub fn read_request<'a>(
     {
         Some("html") => ReportFormat::Html,
         Some("pdf") => ReportFormat::Pdf,
+        Some("markdown") => ReportFormat::Markdown,
         _ => return Err("レポート形式の指定が正しくありません。再試行してください。".to_owned()),
     };
     if headers.get_all(FORMAT_HEADER).iter().count() != 1 {
@@ -76,6 +78,7 @@ impl ReportFormat {
         match self {
             Self::Html => "html",
             Self::Pdf => "pdf",
+            Self::Markdown => "md",
         }
     }
 }
@@ -158,10 +161,20 @@ fn image_urls_with_limits(
 
 pub fn validate_payload(format: ReportFormat, bytes: &[u8]) -> Result<(), String> {
     if bytes.len() > crate::transfer::MAX_FILE_BYTES {
+        if format == ReportFormat::Markdown {
+            return Err(
+                "レポートは50MiBまで保存できます。タグで絞り込んで再試行してください。".to_owned(),
+            );
+        }
         return Err("レポートは50MiBまで保存できます。画像なしで再試行してください。".to_owned());
     }
     let valid = match format {
         ReportFormat::Pdf => bytes.starts_with(b"%PDF-"),
+        ReportFormat::Markdown => std::str::from_utf8(bytes)
+            .ok()
+            .and_then(|text| text.strip_prefix("# "))
+            .and_then(|text| text.lines().next())
+            .is_some_and(|title| !title.trim().is_empty()),
         ReportFormat::Html => std::str::from_utf8(bytes).is_ok_and(|html| {
             let html = html.trim_start_matches('\u{feff}').trim_start();
             html.get(..15)
@@ -229,6 +242,8 @@ mod tests {
     use crate::rating::Preference;
     use std::io::Cursor;
 
+    const MARKDOWN: &[u8] = "# 好きなゲーム\n\n絞り込み: RPG\n\n## ランキング\n\n- 1位: 星の冒険（Tier S、タグ: RPG）\n".as_bytes();
+
     fn request_headers(format: &str) -> HeaderMap {
         let mut headers = HeaderMap::new();
         headers.insert(FORMAT_HEADER, format.parse().unwrap());
@@ -238,22 +253,25 @@ mod tests {
 
     #[test]
     fn report_requests_accept_only_raw_bytes_with_explicit_format_metadata() {
-        for (format, document) in [
+        for (header, format, document) in [
             (
+                "html",
                 ReportFormat::Html,
                 "<!doctype html><html>日本語</html>".as_bytes(),
             ),
             (
+                "pdf",
                 ReportFormat::Pdf,
                 b"%PDF-1.7\n\xff\0binary\n%%EOF\n".as_slice(),
             ),
+            ("markdown", ReportFormat::Markdown, MARKDOWN),
         ] {
             let body = InvokeBody::Raw(document.to_vec());
             let InvokeBody::Raw(original) = &body else {
                 unreachable!()
             };
             let (received_format, received_view, bytes) =
-                read_request(&body, &request_headers(format.extension())).unwrap();
+                read_request(&body, &request_headers(header)).unwrap();
             assert_eq!(received_format, format);
             assert_eq!(received_view, ReportView::Ranking);
             assert_eq!(bytes, document);
@@ -307,13 +325,23 @@ mod tests {
         }
         let html = InvokeBody::Raw(b"<!doctype html><html></html>".to_vec());
         assert!(read_request(&html, &request_headers("pdf")).is_err());
+        assert!(read_request(&html, &request_headers("markdown")).is_err());
+        for document in [b"# title\n\xff".as_slice(), b"# \nbody", b"%PDF-1.7", b""] {
+            let body = InvokeBody::Raw(document.to_vec());
+            assert!(read_request(&body, &request_headers("markdown")).is_err());
+        }
+        let markdown = InvokeBody::Raw(MARKDOWN.to_vec());
+        for format in ["html", "pdf", "md"] {
+            assert!(read_request(&markdown, &request_headers(format)).is_err());
+        }
     }
 
     #[test]
     fn report_requests_choose_distinct_default_names_for_each_view_and_format() {
-        for (format, document) in [
-            ("pdf", b"%PDF-1.7\n%%EOF".as_slice()),
-            ("html", b"<!doctype html><html></html>".as_slice()),
+        for (format, extension, document) in [
+            ("pdf", "pdf", b"%PDF-1.7\n%%EOF".as_slice()),
+            ("html", "html", b"<!doctype html><html></html>".as_slice()),
+            ("markdown", "md", MARKDOWN),
         ] {
             for view in ["ranking", "tier"] {
                 let body = InvokeBody::Raw(document.to_vec());
@@ -322,7 +350,7 @@ mod tests {
                 let (format, received_view, bytes) = read_request(&body, &headers).unwrap();
                 assert_eq!(
                     received_view.default_filename(format),
-                    format!("{view}.{}", format.extension())
+                    format!("{view}.{extension}")
                 );
                 assert_eq!(bytes, document);
             }
@@ -514,6 +542,7 @@ mod tests {
         for (format, bytes) in [
             (ReportFormat::Html, html),
             (ReportFormat::Pdf, pdf.as_slice()),
+            (ReportFormat::Markdown, MARKDOWN),
         ] {
             let path = directory
                 .path()
@@ -526,10 +555,11 @@ mod tests {
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
         }
         let files = std::fs::read_dir(directory.path()).unwrap().count();
-        assert_eq!(files, 2);
+        assert_eq!(files, 3);
         let wrong_extension = directory.path().join("ranking.zip");
         std::fs::write(&wrong_extension, b"existing ZIP").unwrap();
         assert!(write(&wrong_extension, ReportFormat::Pdf, pdf).is_err());
+        assert!(write(&wrong_extension, ReportFormat::Markdown, MARKDOWN).is_err());
         assert_eq!(std::fs::read(&wrong_extension).unwrap(), b"existing ZIP");
         assert!(
             write(
@@ -543,7 +573,7 @@ mod tests {
         std::fs::create_dir(&subdirectory).unwrap();
         assert!(write(&subdirectory, ReportFormat::Pdf, pdf).is_err());
         assert!(subdirectory.is_dir());
-        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 4);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 5);
     }
 
     #[test]
@@ -574,7 +604,7 @@ mod tests {
                 .unwrap_err()
                 .contains("50MiB")
         );
-        let InvokeBody::Raw(maximum) = &body else {
+        let InvokeBody::Raw(maximum) = &mut body else {
             unreachable!()
         };
         let directory = tempfile::tempdir().unwrap();
@@ -583,6 +613,12 @@ mod tests {
         assert!(write(&path, ReportFormat::Pdf, maximum).is_err());
         assert_eq!(std::fs::read(path).unwrap(), b"existing document");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+        maximum[..MARKDOWN.len()].copy_from_slice(MARKDOWN);
+        assert!(
+            read_request(&body, &request_headers("markdown"))
+                .unwrap_err()
+                .contains("タグで絞り込んで")
+        );
     }
 
     #[cfg(unix)]
