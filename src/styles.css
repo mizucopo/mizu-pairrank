@@ -1080,15 +1080,20 @@ dialog::backdrop {
 }
 .connection-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(48px, 23%);
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
   overflow-wrap: anywhere;
 }
+.connection-row > input,
+.connection-test {
+  height: 3rem;
+}
 .connection-test {
   display: grid;
   place-items: center;
-  align-self: stretch;
+  aspect-ratio: 1;
+  padding: 0;
   background: #eaf4ee;
   border-color: #acceb9;
   color: var(--accent);
@@ -1119,7 +1124,8 @@ dialog::backdrop {
 .connection-status[role="alert"] {
   color: #b01e1e;
 }
-.settings-card .form-actions {
+.settings-card .form-actions,
+.update-actions {
   flex-wrap: wrap;
 }
 .settings-grid > p,

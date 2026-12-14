@@ -1,12 +1,14 @@
 import { invoke, Resource } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 
+import { localizeBackendError } from "./backend-i18n.js";
+import { getLocale, t } from "./i18n.js";
+import { backendEn } from "./locales/backend-en.js";
 import { shouldOfferUpdate, skipUpdate } from "./update-preferences.js";
 
-function button(label: string): HTMLButtonElement {
+function button(): HTMLButtonElement {
   const element = document.createElement("button");
   element.type = "button";
-  element.textContent = label;
   return element;
 }
 
@@ -14,26 +16,53 @@ function updateDialog(update: Update, isBusy: () => boolean) {
   const dialog = document.createElement("dialog");
   const title = document.createElement("h2");
   const versions = document.createElement("p");
+  const notice = navigator.platform.startsWith("Mac") ? document.createElement("p") : null;
   const status = document.createElement("p");
-  const later = button("あとで");
-  const skip = button("このバージョンはスキップ");
-  const apply = button("更新して再起動");
-  const close = button("閉じる");
+  const later = button();
+  const skip = button();
+  const apply = button();
+  const close = button();
   const actions = [later, skip, apply, close];
+  const actionRow = document.createElement("div");
+  actionRow.className = "form-actions update-actions";
+  actionRow.append(...actions);
 
   title.id = "tauri-updater-title";
-  title.textContent = "アップデート";
-  versions.textContent = `現在のバージョン ${update.currentVersion} → ${update.version}`;
   status.setAttribute("role", "status");
   dialog.setAttribute("aria-labelledby", title.id);
   dialog.append(title, versions);
-  if (navigator.platform.startsWith("Mac")) {
-    const notice = document.createElement("p");
-    notice.textContent =
-      "更新後に macOS が起動を止めた場合は、配布元を確認してから新版の起動を許可してください。";
-    dialog.append(notice);
+  if (notice) dialog.append(notice);
+  dialog.append(status, actionRow);
+
+  // The user can change languages while the prompt is paused, including after a failure.
+  let statusMessage = "";
+  function setStatus(message: string): void {
+    statusMessage = message;
+    status.textContent = localizeBackendError(t(message));
   }
-  dialog.append(status, ...actions);
+
+  function show(): void {
+    const locale = getLocale();
+    if (dialog.lang !== locale) {
+      dialog.lang = locale;
+      title.textContent = t("アップデート");
+      versions.textContent = t("現在のバージョン {current} → {next}", {
+        current: update.currentVersion,
+        next: update.version,
+      });
+      if (notice) {
+        notice.textContent = t(
+          "更新後に macOS が起動を止めた場合は、配布元を確認してから新版の起動を許可してください。",
+        );
+      }
+      later.textContent = t("あとで");
+      skip.textContent = t("このバージョンはスキップ");
+      apply.textContent = t("更新して再起動");
+      close.textContent = t("閉じる");
+      setStatus(statusMessage);
+    }
+    if (!dialog.open) dialog.showModal();
+  }
 
   let processing = false;
   let interrupted = false;
@@ -63,7 +92,7 @@ function updateDialog(update: Update, isBusy: () => boolean) {
       await skipUpdate(update);
       dismiss();
     } catch {
-      status.textContent = "スキップするバージョンを保存できませんでした。";
+      setStatus("スキップするバージョンを保存できませんでした。");
       setProcessing(false);
     }
   }
@@ -72,17 +101,20 @@ function updateDialog(update: Update, isBusy: () => boolean) {
     if (processing || !dialog.open || isBusy()) return;
     setProcessing(true);
     interrupted = false;
-    status.textContent = "アップデート中…";
+    setStatus("アップデート中…");
     try {
       download ??= new Resource(await invoke<number>("download_update", { rid: update.rid }));
       if (interrupted || isBusy()) {
-        status.textContent = "作業が終わってから、もう一度更新を選んでください。";
+        setStatus("作業が終わってから、もう一度更新を選んでください。");
         return;
       }
       await invoke("install_update", { rid: download.rid });
     } catch (error) {
-      status.textContent =
-        typeof error === "string" ? error : "アップデートを適用できませんでした。";
+      setStatus(
+        typeof error === "string" && Object.hasOwn(backendEn, error)
+          ? error
+          : "アップデートを適用できませんでした。",
+      );
     } finally {
       setProcessing(false);
     }
@@ -92,6 +124,7 @@ function updateDialog(update: Update, isBusy: () => boolean) {
   apply.addEventListener("click", () => void applyUpdate());
   return {
     dialog,
+    show,
     pause() {
       interrupted = true;
       if (dialog.open) dialog.close();
@@ -110,9 +143,9 @@ export function startUpdater(isBusy: () => boolean): () => void {
       prompt = updateDialog(pending, isBusy);
       pending = null;
       document.body.append(prompt.dialog);
-      prompt.dialog.showModal();
-    } else if (prompt?.dialog.isConnected && !prompt.dialog.open) {
-      prompt.dialog.showModal();
+      prompt.show();
+    } else if (prompt?.dialog.isConnected) {
+      prompt.show();
     }
   };
 
