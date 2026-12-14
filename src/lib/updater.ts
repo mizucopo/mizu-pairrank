@@ -23,13 +23,16 @@ function updateDialog(update: Update, isBusy: () => boolean) {
   const apply = button();
   const close = button();
   const actions = [later, skip, apply, close];
+  const actionRow = document.createElement("div");
+  actionRow.className = "form-actions update-actions";
+  actionRow.append(...actions);
 
   title.id = "tauri-updater-title";
   status.setAttribute("role", "status");
   dialog.setAttribute("aria-labelledby", title.id);
   dialog.append(title, versions);
   if (notice) dialog.append(notice);
-  dialog.append(status, ...actions);
+  dialog.append(status, actionRow);
 
   // The user can change languages while the prompt is paused, including after a failure.
   let statusMessage = "";
