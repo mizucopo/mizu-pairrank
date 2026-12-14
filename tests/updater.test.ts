@@ -2,8 +2,9 @@
 
 import { invoke, Resource } from "@tauri-apps/api/core";
 import { check, type Update } from "@tauri-apps/plugin-updater";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { initializeLanguage, setLanguagePreference } from "../src/lib/i18n.js";
 import { startUpdater } from "../src/lib/updater.js";
 
 vi.mock("@tauri-apps/api/core", { spy: true });
@@ -58,9 +59,133 @@ describe("startup updater", () => {
   beforeEach(() => {
     document.body.replaceChildren();
     localStorage.clear();
+    initializeLanguage();
     vi.resetAllMocks();
     ipc.mockResolvedValue(true);
   });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["ja", "en-US", "ja"],
+    ["en", "ja-JP", "en"],
+    ["system", "en-GB", "en"],
+    ["system", "ja-JP", "ja"],
+  ] as const)(
+    "offers the update in %s with system language %s",
+    async (preference, language, locale) => {
+      vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr-FR", language]);
+      vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      setLanguagePreference(preference);
+      const update = offer("1.2.4+build.7");
+      await start();
+      const dialog = document.querySelector("dialog")!;
+      const english = locale === "en";
+      expect(dialog.querySelector("h2")?.textContent).toBe(
+        english ? "Software update" : "アップデート",
+      );
+      expect(dialog.querySelector("p")?.textContent).toBe(
+        (english ? "Current version" : "現在のバージョン") + " 1.2.2 → 1.2.4+build.7",
+      );
+      expect(dialog.textContent).toContain(
+        english ? "If macOS blocks" : "更新後に macOS が起動を止めた場合",
+      );
+      expect([...dialog.querySelectorAll("button")].map((button) => button.textContent)).toEqual(
+        english
+          ? ["Later", "Skip this version", "Update and restart", "Close"]
+          : ["あとで", "このバージョンはスキップ", "更新して再起動", "閉じる"],
+      );
+      getButton(english ? "Later" : "あとで").click();
+      expect(ipc).toHaveBeenCalledTimes(1);
+      expect(update.close).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("uses the language selected while an offer is pending and retries a failed skip", async () => {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    const update = offer();
+    let busy = true;
+    const refresh = await start(() => busy);
+    setLanguagePreference("en");
+    busy = false;
+    refresh();
+    expect(document.querySelector("dialog")?.textContent).not.toContain("macOS");
+    const skip = getButton("Skip this version");
+    ipc.mockRejectedValueOnce("スキップするバージョンを保存できませんでした。");
+    skip.click();
+    await vi.waitFor(() =>
+      expect(document.querySelector("[role=status]")?.textContent).toBe(
+        "Could not save the version to skip.",
+      ),
+    );
+    expect(update.close).not.toHaveBeenCalled();
+    skip.click();
+    expect(ipc).toHaveBeenLastCalledWith("skip_update", { rid: 7, version: "1.2.3" });
+    await vi.waitFor(() => expect(update.close).toHaveBeenCalledOnce());
+  });
+
+  it("relocalizes the interrupted download on resume without starting another download", async () => {
+    offer();
+    let busy = false;
+    const refresh = await start(() => busy);
+    ipc.mockClear().mockResolvedValueOnce(11);
+    getButton("更新して再起動").click();
+    busy = true;
+    refresh();
+    await vi.waitFor(() =>
+      expect(document.querySelector("[role=status]")?.textContent).toContain("作業が終わってから"),
+    );
+    setLanguagePreference("en");
+    busy = false;
+    refresh();
+    expect(document.querySelector("dialog")?.textContent).not.toMatch(/[ぁ-んァ-ヶ一-龯]/u);
+    expect(document.querySelector("[role=status]")?.textContent).toContain("Finish your work");
+    expect(ipc).toHaveBeenCalledExactlyOnceWith("download_update", { rid: 7 });
+    getButton("Update and restart").click();
+    expect(ipc).toHaveBeenLastCalledWith("install_update", { rid: 11 });
+  });
+
+  it.each([
+    ["download", "このアップデートは利用できません。", "This update is unavailable."],
+    ["download", "アップデート中です。", "An update is already in progress."],
+    [
+      "install",
+      "作業または別の更新が終わってから、もう一度更新を選んでください。",
+      "Wait for other tasks or updates to finish, then try again.",
+    ],
+    [
+      "install",
+      "更新済みです。アプリを終了して手動で開いてください。",
+      "The update is installed. Quit the app and reopen it manually.",
+    ],
+    ["install", "アップデートを適用できませんでした。", "Could not apply the update."],
+    ["download", new Error("invalid signature"), "Could not apply the update."],
+    ["install", "未登録のエラー", "Could not apply the update."],
+  ] as const)(
+    "shows English progress and guidance on %s failure (%s)",
+    async (stage, error, message) => {
+      vi.spyOn(navigator, "languages", "get").mockReturnValue(["en-US"]);
+      setLanguagePreference("system");
+      offer();
+      await start();
+      if (stage === "install") ipc.mockResolvedValueOnce(11);
+      ipc.mockRejectedValueOnce(error);
+      const apply = getButton("Update and restart");
+      apply.click();
+      const status = document.querySelector("[role=status]")!;
+      expect(status.textContent).toBe("Updating…");
+      expect(apply.disabled).toBe(true);
+      await vi.waitFor(() => expect(status.textContent).toBe(message));
+      expect(ipc).toHaveBeenLastCalledWith(`${stage}_update`, {
+        rid: stage === "install" ? 11 : 7,
+      });
+      expect(apply.disabled).toBe(false);
+      getButton("Close").click();
+      expect(document.querySelector("dialog")).toBeNull();
+    },
+  );
 
   it("renders immediately and silently skips an unavailable connection or release", async () => {
     checkMock.mockRejectedValueOnce(new Error("timeout")).mockResolvedValueOnce(null);
@@ -161,10 +286,11 @@ describe("startup updater", () => {
   it("does not retry a refused or failed installation until the next click", async () => {
     offer();
     const refresh = await start();
-    ipc.mockClear().mockResolvedValueOnce(11).mockRejectedValueOnce("作業中です。");
+    const refused = "作業または別の更新が終わってから、もう一度更新を選んでください。";
+    ipc.mockClear().mockResolvedValueOnce(11).mockRejectedValueOnce(refused);
     getButton("更新して再起動").click();
     await vi.waitFor(() =>
-      expect(document.querySelector("[role=status]")?.textContent).toBe("作業中です。"),
+      expect(document.querySelector("[role=status]")?.textContent).toBe(refused),
     );
     refresh();
     expect(ipc).toHaveBeenCalledTimes(2);

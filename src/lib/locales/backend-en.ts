@@ -1,5 +1,12 @@
 // Exact native error messages only. Never apply this dictionary to user content.
 export const backendEn: Record<string, string> = {
+  "このアップデートは利用できません。": "This update is unavailable.",
+  "アップデート中です。": "An update is already in progress.",
+  "作業または別の更新が終わってから、もう一度更新を選んでください。":
+    "Wait for other tasks or updates to finish, then try again.",
+  "更新済みです。アプリを終了して手動で開いてください。":
+    "The update is installed. Quit the app and reopen it manually.",
+  "アップデートを適用できませんでした。": "Could not apply the update.",
   "選択したモデルで画像検索を利用できません。": "Image search is unavailable for this model.",
   "画像検索の設定で疎通テストを実行してください。":
     "Run a connection test in image search settings.",

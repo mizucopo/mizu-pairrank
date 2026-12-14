@@ -1,4 +1,8 @@
 export const messagesEn: Record<string, string> = {
+  "アップデート中…": "Updating…",
+  "スキップするバージョンを保存できませんでした。": "Could not save the version to skip.",
+  "作業が終わってから、もう一度更新を選んでください。":
+    "Finish your work, then select Update and restart again.",
   "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。":
     "Could not save settings. Check your input and credential store.",
   保存済みの設定を読み込む: "Load saved settings",
