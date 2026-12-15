@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { api } from "./lib/api.js";
 import {
@@ -35,6 +36,7 @@ export function mountApp(
 ): AppController {
   initializeLanguage();
   root.tabIndex = -1;
+  const appVersion = isTauri() ? getVersion().catch(() => null) : null;
   let refreshUpdater: (() => void) | undefined;
   const controller = new AppController(backend, render, (status) => {
     if (isTauri()) void invoke("settings_write_status", { status }).catch(() => {});
@@ -180,6 +182,12 @@ export function mountApp(
     }
     const languageSelect = root.querySelector<HTMLSelectElement>("#app-language");
     if (languageSelect) languageSelect.value = getLanguagePreference();
+    const footer = root.querySelector<HTMLElement>(".settings-version");
+    if (footer && appVersion) {
+      void appVersion.then((version) => {
+        if (version) footer.textContent = t("バージョン {version}", { version });
+      });
+    }
     renderedListId = controller.state.active?.id ?? null;
     renderedModal = controller.state.modal;
     const dialog = root.querySelector("dialog");

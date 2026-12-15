@@ -423,5 +423,7 @@ export function renderApp(s: AppState, assetUrl: (path: string) => string): stri
     else if (s.view === "tier") content += tierView(s, assetUrl);
     else content += itemsView(s, assetUrl);
   }
-  return `${sidebar(s)}<main class="workspace" aria-busy="${s.busy}">${!s.modal && s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${s.notice ? `<div class="notice" role="status">${e(s.notice)}</div>` : ""}${content}<div class="save-status" role="status">${s.busy ? t("処理中…") : ""}</div></main>${modalView(s)}`;
+  const footer =
+    s.view === "settings" ? '<footer class="settings-version muted small"></footer>' : "";
+  return `${sidebar(s)}<main class="workspace" aria-busy="${s.busy}">${!s.modal && s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${s.notice ? `<div class="notice" role="status">${e(s.notice)}</div>` : ""}${content}<div class="save-status" role="status">${s.busy ? t("処理中…") : ""}</div>${footer}</main>${modalView(s)}`;
 }
