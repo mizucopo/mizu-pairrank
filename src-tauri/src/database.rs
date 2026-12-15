@@ -1992,8 +1992,10 @@ mod tests {
     fn native_storage_recovers_hot_journals_and_uncheckpointed_wal_after_exit() {
         const PROBE_PATH: &str = "PAIRRANK_RECOVERY_PROBE_PATH";
         const PROBE_MODE: &str = "PAIRRANK_RECOVERY_PROBE_MODE";
+        const PROBE_COMMIT: &str = "PAIRRANK_RECOVERY_PROBE_COMMIT";
         if let Some(path) = std::env::var_os(PROBE_PATH) {
             let database = Database::open(Path::new(&path)).unwrap();
+            assert_eq!(database.list_summaries().unwrap()[0].name, "original");
             let mode = std::env::var(PROBE_MODE).unwrap();
             database
                 .connection
@@ -2003,38 +2005,61 @@ mod tests {
                 .connection
                 .pragma_update(None, "wal_autocheckpoint", 0)
                 .unwrap();
-            if mode == "DELETE" {
-                database.connection.execute_batch("PRAGMA cache_size=1; BEGIN IMMEDIATE; UPDATE lists SET name='uncommitted'; CREATE TABLE crash_payload(data BLOB); WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100) INSERT INTO crash_payload SELECT randomblob(4096) FROM n;").unwrap();
-            } else {
+            if std::env::var(PROBE_COMMIT).unwrap() == "true" {
                 database
                     .connection
                     .execute_batch("UPDATE lists SET name='committed in WAL'")
+                    .unwrap();
+            } else {
+                // Spill dirty pages before exiting without a commit.
+                database
+                    .connection
+                    .execute_batch(
+                        "PRAGMA cache_size=1;
+                         BEGIN IMMEDIATE;
+                         UPDATE lists SET name='uncommitted';
+                         CREATE TABLE crash_payload(data BLOB);
+                         WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<100)
+                         INSERT INTO crash_payload SELECT randomblob(4096) FROM n;",
+                    )
                     .unwrap();
             }
             // Exit without running Connection::drop: leave SQLite's recovery files intact.
             std::process::exit(0);
         }
-        for mode in ["DELETE", "WAL"] {
+        for (mode, commit) in [("DELETE", false), ("WAL", true), ("WAL", false)] {
             let directory = tempfile::tempdir().unwrap();
             let path = directory.path().join("pairrank.sqlite3");
             {
                 let mut database = Database::open(&path).unwrap();
                 database.create_list("original".to_owned()).unwrap();
             }
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", "database::tests::native_storage_recovers_hot_journals_and_uncheckpointed_wal_after_exit", "--nocapture"])
-                .env(PROBE_PATH, &path).env(PROBE_MODE, mode).output().unwrap();
-            assert!(
-                output.status.success(),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
             let sidecar = directory.path().join(if mode == "DELETE" {
                 "pairrank.sqlite3-journal"
             } else {
                 "pairrank.sqlite3-wal"
             });
-            assert!(std::fs::metadata(&sidecar).unwrap().len() > 32);
+            let crash = |commit: bool| {
+                let output = std::process::Command::new(std::env::current_exe().unwrap())
+                    .args(["--exact", "database::tests::native_storage_recovers_hot_journals_and_uncheckpointed_wal_after_exit", "--nocapture"])
+                    .env(PROBE_PATH, &path)
+                    .env(PROBE_MODE, mode)
+                    .env(PROBE_COMMIT, commit.to_string())
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(std::fs::metadata(&sidecar).unwrap().len() > 32);
+            };
+            crash(commit);
+            if mode == "WAL" && !commit {
+                // Recover a WAL with no committed frames, then verify that the next
+                // commit survives another crash without an intervening checkpoint.
+                crash(true);
+            }
             let database = Database::open(&path).unwrap();
             assert_eq!(
                 database.list_summaries().unwrap()[0].name,
