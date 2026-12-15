@@ -30,6 +30,16 @@ Tauriの `document_dir()` で取得するOSのドキュメント内の `mizu-pai
 
 更新後は、差し替え先の内容・権限の保持、journal / WAL回復、複数接続・別プロセスのロックと接続終了を含む全テストをLinux・macOS ARM64・Windows x64 / ARM64で実行する。通常の回復とロックを維持し、hot journalを一律に拒否・削除しない。
 
+### SQLite 3.55.0の互換性確認
+
+PR #227（#230）で `rusqlite 0.43.0 → 0.44.0` / `libsqlite3-sys 0.40.0 → 0.41.0` に更新する際、両クレートの `sqlite3/sqlite3.c` と `build.rs` を比較した。SQLite 3.54.1から3.55.0への変更について、次の点から既存のOSアダプターを継続して使う。
+
+- Unixでは下記3.54.1の必須7種・任意2種のフック名とABI、DB・journal・WAL・SHMの作成と削除、親ディレクトリの同期経路は変わらない。`unixClose` は既に閉じた記述子を保留対象から外し、SHMは領域数の型と複数領域のマッピング解放長を修正した。URIの `modeof` とLinuxの匿名一時ファイルの変更は管理名には適用されない。
+- Windowsでは `os_win.c` 全体が同一で、下記の5種のフックとDB・副ファイルのハンドル操作に変更はない。
+- デスクトップ向け `bundled` のコンパイル設定は同じで、`SQLITE_THREADSAFE=1`、`SQLITE_ENABLE_8_3_NAMES` と `SQLITE_OMIT_WAL` は未定義。WebAssembly・SQLCipher・拡張機能向けの変更は該当しない。
+
+WALの書式は同じだが、コミット済みフレームがない場合の回復でチェックサムの初期値が修正された。`native_storage_recovers_hot_journals_and_uncheckpointed_wal_after_exit` で、未コミットのWALを残して終了し、次のプロセスで元のデータを確認してからコミットし、再び異常終了してもそのコミットを回復できることを検証する。期待source IDは `2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985` とし、不一致時の起動拒否を維持する。
+
 ### SQLite 3.54.1の互換性確認
 
 PR #139の `rusqlite 0.40.2 → 0.41.1` / `libsqlite3-sys 0.38.2 → 0.39.1` では、同梱amalgamationがSQLite 3.53.2から3.54.1へ変わる。両クレートに含まれる `sqlite3/sqlite3.c` の `os_unix.c` / `os_win.c` と `build.rs` を比較し、次を確認した。

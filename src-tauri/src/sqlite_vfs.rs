@@ -21,7 +21,7 @@ const LOCAL_PREFIX: &str = "/__pairrank_vfs/";
 const UNC_PREFIX: &str = "//pairrank-vfs/";
 // Native OS-call/ABI audit for this bundled build: docs/storage.md.
 const SQLITE_SOURCE: &str =
-    "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76";
+    "2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985";
 
 struct Namespace {
     identity: same_file::Handle,
