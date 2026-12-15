@@ -272,7 +272,7 @@ pub(super) fn remove_file_in(directory: &Dir, name: &OsStr) -> io::Result<()> {
             "画像ファイルの場所がディレクトリです。",
         ));
     }
-    let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
+    let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
     // SAFETY: this owned handle was opened with DELETE access; only that
     // handle's object is marked for deletion, without resolving its old path.
     let result = unsafe {
