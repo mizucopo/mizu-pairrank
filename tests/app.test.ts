@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as updater from "../src/lib/updater.js";
 import { mountApp } from "../src/main.js";
@@ -176,6 +177,40 @@ afterEach(() => {
 });
 
 describe("desktop app interaction", () => {
+  it("shows the running version only in settings, even when the update check fails", async () => {
+    vi.stubGlobal("isTauri", true);
+    let version = "7.8.9-rc.1+build.2";
+    mockIPC((command) => {
+      if (command === "plugin:app|version") return version;
+      if (command === "plugin:updater|check") throw new Error("offline");
+    });
+    try {
+      const { root, controller } = setup();
+      await controller.initialize();
+      expect(root.textContent).not.toContain(version);
+      await click(root, controller, '[data-view="settings"]');
+      const footer = root.querySelector(".workspace > footer:last-child");
+      expect(footer?.textContent).toBe(`バージョン ${version}`);
+      expect(footer?.childElementCount).toBe(0);
+      const language = root.querySelector<HTMLSelectElement>("#app-language")!;
+      language.value = "en";
+      language.dispatchEvent(new Event("change", { bubbles: true }));
+      await vi.waitFor(() =>
+        expect(root.querySelector("footer")?.textContent).toBe(`Version ${version}`),
+      );
+      root.remove();
+
+      version = "7.8.9";
+      const restarted = setup();
+      await restarted.controller.initialize();
+      await click(restarted.root, restarted.controller, '[data-view="settings"]');
+      expect(restarted.root.querySelector("footer")?.textContent).toBe("Version 7.8.9");
+    } finally {
+      clearMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("defers updates during initialization, unsaved item input and active dialogs", async () => {
     const states: boolean[] = [];
     const start = vi.spyOn(updater, "startUpdater").mockImplementation((busy) => () => {

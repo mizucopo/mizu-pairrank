@@ -1,5 +1,6 @@
 export const viewEn: Record<string, string> = {
   アップデート: "Software update",
+  "バージョン {version}": "Version {version}",
   "現在のバージョン {current} → {next}": "Current version {current} → {next}",
   あとで: "Later",
   このバージョンはスキップ: "Skip this version",

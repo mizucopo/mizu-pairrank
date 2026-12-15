@@ -1158,6 +1158,11 @@ dialog::backdrop {
   color: var(--muted);
   margin: 20px 0;
 }
+.settings-version {
+  text-align: right;
+  white-space: nowrap;
+  overflow-x: auto;
+}
 .spinner {
   display: inline-block;
   width: 20px;
