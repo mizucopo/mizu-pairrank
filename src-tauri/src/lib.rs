@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod appimage;
 mod chatgpt;
 mod credentials;
 #[cfg(feature = "credential-contract-test")]
@@ -12,6 +14,9 @@ mod report;
 mod sqlite_vfs;
 mod storage;
 mod transfer;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod update_commands;
+pub mod update_policy;
 
 use database::{Database, ImageChange};
 use images::{ImageCandidate, ImageService, SearchProvider, SearchSettings};
@@ -23,6 +28,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
+use update_policy::UpdateGate;
 
 const MAX_IMAGE_RESPONSES: usize = 4;
 
@@ -250,7 +256,14 @@ async fn database_job<T: Send + 'static>(
     app: AppHandle,
     operation: impl FnOnce(&mut Database) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    app.state::<Backend>().database_job(operation).await
+    // A blocking write can outlive the IPC request that started it.
+    let work = app.state::<UpdateGate>().begin_work()?;
+    app.state::<Backend>()
+        .database_job(move |database| {
+            let _work = work;
+            operation(database)
+        })
+        .await
 }
 
 fn image_service(app: &AppHandle) -> Result<Arc<ImageService>, String> {
@@ -276,6 +289,7 @@ async fn duplicate_list(app: AppHandle, list_id: i64) -> Result<ListState, Strin
 
 #[tauri::command]
 async fn export_list(app: AppHandle, list_id: i64, include_images: bool) -> Result<bool, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     let picker = app.clone();
     let path = tokio::task::spawn_blocking(move || {
         picker
@@ -308,6 +322,7 @@ async fn report_images(
     expected_revision: i64,
     item_ids: Vec<i64>,
 ) -> Result<HashMap<i64, String>, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     app.state::<Backend>()
         .report_images(list_id, expected_revision, item_ids)
         .await
@@ -315,10 +330,12 @@ async fn report_images(
 
 #[tauri::command]
 async fn save_report(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<bool, String> {
+    let work = app.state::<UpdateGate>().begin_work()?;
     let (format, view, bytes) = report::read_request(request.body(), request.headers())?;
     // Request borrows the IPC body; copy only validated bytes for the native worker.
     let bytes = bytes.to_vec();
     tokio::task::spawn_blocking(move || {
+        let _work = work;
         let extension = format.extension();
         let label = match format {
             ReportFormat::Html => "HTML レポート / Report",
@@ -344,6 +361,7 @@ async fn save_report(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
 
 #[tauri::command]
 async fn import_list(app: AppHandle) -> Result<Option<ListState>, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     let picker = app.clone();
     let path = tokio::task::spawn_blocking(move || {
         picker
@@ -398,6 +416,7 @@ async fn rename_list(app: AppHandle, list_id: i64, name: String) -> Result<ListS
 }
 #[tauri::command]
 async fn delete_list(app: AppHandle, list_id: i64) -> Result<(), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     app.state::<Backend>()
         .change_images(None, move |db, _| db.delete_list(list_id))
         .await
@@ -417,6 +436,7 @@ async fn rename_item(
 }
 #[tauri::command]
 async fn delete_item(app: AppHandle, list_id: i64, item_id: i64) -> Result<ListState, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     app.state::<Backend>()
         .change_images(None, move |db, _| db.delete_item(list_id, item_id))
         .await
@@ -565,7 +585,7 @@ async fn undo_answer(
 // queued saves have settled. A failed save leaves its inline error visible.
 #[derive(Default)]
 struct SettingsClose {
-    pending: bool,
+    pending: Option<Box<dyn Send>>,
     requested: bool,
 }
 
@@ -579,30 +599,37 @@ enum WriteStatus {
 
 impl SettingsClose {
     fn defer_close(&mut self) -> bool {
-        self.requested = self.pending;
+        self.requested = self.pending.is_some();
         self.requested
     }
 
-    fn update(&mut self, status: WriteStatus) -> bool {
-        self.pending = matches!(status, WriteStatus::Pending);
-        !self.pending && std::mem::take(&mut self.requested) && matches!(status, WriteStatus::Saved)
+    fn update(&mut self, status: WriteStatus, gate: &UpdateGate) -> Result<bool, &'static str> {
+        if matches!(status, WriteStatus::Pending) {
+            // Include the debounce interval before a native write starts.
+            self.pending = Some(Box::new(gate.begin_work()?));
+            return Ok(false);
+        }
+        self.pending = None;
+        Ok(std::mem::take(&mut self.requested) && matches!(status, WriteStatus::Saved))
     }
 }
 
 #[tauri::command]
-fn settings_write_status(app: AppHandle, status: WriteStatus) {
+fn settings_write_status(app: AppHandle, status: WriteStatus) -> Result<(), String> {
     let close = app
         .state::<Mutex<SettingsClose>>()
         .lock()
         .unwrap()
-        .update(status);
+        .update(status, &app.state::<UpdateGate>())?;
     if close {
         app.exit(0);
     }
+    Ok(())
 }
 
 #[tauri::command]
 async fn search_settings(app: AppHandle) -> Result<SearchSettings, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     image_service(&app)?.settings().await
 }
 #[tauri::command]
@@ -611,12 +638,14 @@ async fn test_search_connection(
     provider: SearchProvider,
     expected_openai: Option<images::ExpectedOpenAi>,
 ) -> Result<(), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     image_service(&app)?
         .test_connection(provider, expected_openai)
         .await
 }
 #[tauri::command]
 async fn set_api_key(app: AppHandle, provider: SearchProvider, key: String) -> Result<(), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     image_service(&app)?.set_api_key(provider, key).await
 }
 #[tauri::command]
@@ -625,12 +654,17 @@ async fn save_openai_settings(
     model: Option<String>,
     auth_mode: Option<OpenAiAuthMode>,
 ) -> Result<(String, OpenAiAuthMode), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     image_service(&app)?
         .save_openai_settings(model, auth_mode)
         .await
 }
 #[tauri::command]
 async fn openai_models(app: AppHandle) -> Result<Vec<String>, SearchCommandError> {
+    let _work = app
+        .state::<UpdateGate>()
+        .begin_work()
+        .map_err(str::to_owned)?;
     image_service(&app)?
         .openai_models()
         .await
@@ -641,6 +675,7 @@ async fn openai_models(app: AppHandle) -> Result<Vec<String>, SearchCommandError
 }
 #[tauri::command]
 async fn connect_chatgpt(app: AppHandle, new_account: bool) -> Result<(), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     image_service(&app)?
         .chatgpt()
         .connect(new_account, open_browser)
@@ -648,17 +683,20 @@ async fn connect_chatgpt(app: AppHandle, new_account: bool) -> Result<(), String
 }
 #[tauri::command]
 async fn disconnect_chatgpt(app: AppHandle) -> Result<(), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     image_service(&app)?.chatgpt().disconnect().await
 }
 #[tauri::command]
 async fn select_chatgpt_profile(app: AppHandle, profile_id: String) -> Result<(), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     image_service(&app)?
         .chatgpt()
         .select_profile(profile_id)
         .await
 }
 #[tauri::command]
-async fn open_chatgpt_usage() -> Result<(), String> {
+async fn open_chatgpt_usage(app: AppHandle) -> Result<(), String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     tokio::task::spawn_blocking(|| open_browser("https://chatgpt.com/settings/usage".into()))
         .await
         .map_err(|_| "ブラウザーを開けませんでした。".to_owned())?
@@ -710,6 +748,10 @@ async fn search_images(
     provider: SearchProvider,
     query: String,
 ) -> Result<Vec<ImageCandidate>, SearchCommandError> {
+    let _work = app
+        .state::<UpdateGate>()
+        .begin_work()
+        .map_err(str::to_owned)?;
     image_service(&app)?
         .search(provider, query)
         .await
@@ -722,6 +764,10 @@ async fn auto_register_image(
     item_id: i64,
     provider: SearchProvider,
 ) -> Result<AutoImageOutcome, SearchCommandError> {
+    let _work = app
+        .state::<UpdateGate>()
+        .begin_work()
+        .map_err(str::to_owned)?;
     app.state::<Backend>()
         .auto_register_image(list_id, item_id, provider)
         .await
@@ -733,6 +779,7 @@ async fn set_local_image(
     list_id: i64,
     item_id: i64,
 ) -> Result<Option<ListState>, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     let service = image_service(&app)?;
     let dialog_app = app.clone();
     let image = service
@@ -767,6 +814,7 @@ async fn set_remote_image(
     item_id: i64,
     candidate: ImageCandidate,
 ) -> Result<ListState, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     let image = image_service(&app)?.import_remote(candidate).await?;
     app.state::<Backend>()
         .change_images(Some(image), move |db, image| {
@@ -776,6 +824,7 @@ async fn set_remote_image(
 }
 #[tauri::command]
 async fn remove_image(app: AppHandle, list_id: i64, item_id: i64) -> Result<ListState, String> {
+    let _work = app.state::<UpdateGate>().begin_work()?;
     app.state::<Backend>()
         .change_images(None, move |db, image| db.set_image(list_id, item_id, image))
         .await
@@ -813,18 +862,33 @@ async fn respond_to_image_request(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().manage(UpdateGate::default());
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    builder
         .plugin(tauri_plugin_dialog::init())
         .manage(Mutex::new(SettingsClose::default()))
         .register_asynchronous_uri_scheme_protocol(
             "pairrank-image",
             |context, request, responder| {
+                let Ok(work) = context.app_handle().state::<UpdateGate>().begin_work() else {
+                    responder.respond(
+                        tauri::http::Response::builder()
+                            .status(503)
+                            .body(Vec::<u8>::new())
+                            .unwrap(),
+                    );
+                    return;
+                };
                 let backend = context.app_handle().state::<Backend>();
                 tauri::async_runtime::spawn(respond_to_image_request(
                     backend.images.clone(),
                     backend.image_response_slots.clone(),
                     request,
-                    move |response| responder.respond(response),
+                    move |response| {
+                        let _work = work;
+                        responder.respond(response);
+                    },
                 ));
             },
         )
@@ -837,6 +901,14 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::should_offer_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::skip_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::download_update,
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            update_commands::install_update,
             list_summaries,
             get_list,
             create_list,
@@ -902,17 +974,22 @@ mod tests {
 
     #[test]
     fn closing_waits_for_queued_saves_and_stays_open_on_failure() {
+        let gate = UpdateGate::default();
         let mut state = SettingsClose::default();
         assert!(!state.defer_close());
-        assert!(!state.update(WriteStatus::Pending));
+        assert!(!state.update(WriteStatus::Pending, &gate).unwrap());
         assert!(state.defer_close());
-        assert!(!state.update(WriteStatus::Failed));
+        assert!(gate.begin_update().is_err());
+        assert!(!state.update(WriteStatus::Failed, &gate).unwrap());
+        assert!(gate.begin_update().is_ok());
         assert!(!state.defer_close());
-        assert!(!state.update(WriteStatus::Pending));
-        assert!(!state.update(WriteStatus::Saved));
-        assert!(!state.update(WriteStatus::Pending));
+        assert!(!state.update(WriteStatus::Pending, &gate).unwrap());
+        assert!(!state.update(WriteStatus::Saved, &gate).unwrap());
+        assert!(!state.update(WriteStatus::Pending, &gate).unwrap());
         assert!(state.defer_close());
-        assert!(state.update(WriteStatus::Saved));
+        assert!(state.update(WriteStatus::Saved, &gate).unwrap());
+        let _install = gate.begin_update().unwrap();
+        assert!(state.update(WriteStatus::Pending, &gate).is_err());
         assert!(!state.defer_close());
     }
 

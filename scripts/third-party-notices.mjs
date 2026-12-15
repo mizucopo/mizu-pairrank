@@ -9,6 +9,7 @@ const knownLicenses = new Set([
   "MIT",
   "Apache-2.0",
   "Apache-2.0 OR MIT",
+  "MIT OR Apache-2.0",
   "ISC",
   "BSD-2-Clause",
   "BSD-3-Clause",
@@ -50,13 +51,11 @@ export function generateNotices(root = repository) {
         source: `npm:${label}/${file.name}`,
         text: readFileSync(resolve(root, path, file.name), "utf8"),
       }));
-    const fallback = inputs.missingLicensePackages[installed.name];
-    if (
-      !records.length &&
-      fallback?.version === entry.version &&
-      fallback.integrity === entry.integrity
-    ) {
-      records = fallback.records;
+    // SPDX metadata identifies the license but does not supply its terms.
+    if (records.every(({ source }) => /\.spdx$/i.test(source))) {
+      const fallback = inputs.missingLicensePackages[installed.name];
+      const pinned = fallback?.version === entry.version && fallback.integrity === entry.integrity;
+      records = [...checkedRecords(label, pinned ? fallback.records : []), ...records];
     }
     const license =
       installed.license ??

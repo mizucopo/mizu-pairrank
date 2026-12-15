@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as updater from "../src/lib/updater.js";
 import { mountApp } from "../src/main.js";
 import { initializeLanguage, languageStorageKey } from "../src/lib/i18n.js";
 import type { AppController } from "../src/lib/controller.js";
@@ -175,6 +176,36 @@ afterEach(() => {
 });
 
 describe("desktop app interaction", () => {
+  it("defers updates during initialization, unsaved item input and active dialogs", async () => {
+    const states: boolean[] = [];
+    const start = vi.spyOn(updater, "startUpdater").mockImplementation((busy) => () => {
+      states.push(busy());
+    });
+    vi.stubGlobal("isTauri", true);
+    try {
+      const { root, controller } = setup();
+      const ready = controller.initialize();
+      expect(states.at(-1)).toBe(true);
+      await ready;
+      expect(states.at(-1)).toBe(false);
+      const input = root.querySelector<HTMLTextAreaElement>("#item-names")!;
+      input.value = "未登録の項目";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(states.at(-1)).toBe(true);
+      input.value = "";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(states.at(-1)).toBe(false);
+      await controller.openModal({ kind: "create-list" });
+      expect(states.at(-1)).toBe(true);
+      controller.closeModal();
+      expect(states.at(-1)).toBe(false);
+      expect(start).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      start.mockRestore();
+    }
+  });
+
   it("exposes list actions together and dismisses them on toggle, outside click or focus change", async () => {
     const { root, controller } = setup();
     await controller.initialize();
