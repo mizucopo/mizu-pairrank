@@ -84,15 +84,21 @@ function Assert-Store([string]$stage, [bool]$b, [bool]$o) {
 }
 
 function Connect-Pairrank($process, $port) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(35)
+    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    $diagnostic = 'Waiting for the new WebView2'
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($process.HasExited) { throw 'App exited before WebView2 was ready.' }
         Start-Sleep -Milliseconds 250
         try {
-            $targets = Invoke-RestMethod "http://127.0.0.1:$port/json/list" -NoProxy -TimeoutSec 2
-        } catch { continue }
+            $targets = Invoke-RestMethod "http://127.0.0.1:$port/json/list" -NoProxy -TimeoutSec 2 -MaximumRedirection 0
+        } catch {
+            $diagnostic = $_.Exception.Message
+            continue
+        }
+        $diagnostic = 'Endpoint available, no targets'
         foreach ($page in $targets) {
-            if ($page.type -ne 'page' -or $page.url -notmatch '^https?://tauri\.localhost(/|$)') { continue }
+            $diagnostic = "Target type $($page.type) host $(([Uri]$page.url).Host)"
+            if ($page.type -notin 'page','webview' -or $page.url -notmatch '^https?://tauri\.localhost(/|$)') { continue }
             $uri = [Uri]$page.webSocketDebuggerUrl
             if (!$uri.IsLoopback -or $uri.Port -ne $port) { throw 'Unexpected WebView2 endpoint.' }
             $socket = [Net.WebSockets.ClientWebSocket]::new()
@@ -100,6 +106,11 @@ function Connect-Pairrank($process, $port) {
             $socket.ConnectAsync($uri, $deadlineToken.Token).GetAwaiter().GetResult() | Out-Null
             return $socket
         }
+    }
+    $views = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($process.Id) AND Name='msedgewebview2.exe'")
+    Write-Host "Issue 210 | WebView children $($views.Count) | $diagnostic"
+    foreach ($view in $views) {
+        Write-Host "Issue 210 | port flag present $($view.CommandLine.Contains("--remote-debugging-port=$port"))"
     }
     throw 'Timed out waiting for the release WebView2 page.'
 }
@@ -173,9 +184,13 @@ for ($launch = 0; $launch -lt 4; $launch++) {
     $listener.Stop()
     $deadlineToken = [Threading.CancellationTokenSource]::new([TimeSpan]::FromSeconds(60))
     $socket = $null
-    $process = Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Hidden -PassThru -Environment @{
-        WEBVIEW2_USER_DATA_FOLDER = (Join-Path $dir 'webview')
-        WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-address=127.0.0.1 --remote-debugging-port=$port"
+    $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir 'webview'
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+    try {
+        $process = Start-Process -FilePath $exe -WorkingDirectory $dir -WindowStyle Hidden -PassThru
+    } finally {
+        $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $null
+        $env:WEBVIEW2_USER_DATA_FOLDER = $null
     }
     try {
         Write-Host "Issue 210 | launch $launch | PID $($process.Id)"
