@@ -1,6 +1,7 @@
 import { getVersion } from "@tauri-apps/api/app";
 import { convertFileSrc, invoke, isTauri } from "@tauri-apps/api/core";
 import { api } from "./lib/api.js";
+import { localizeUpdateError } from "./lib/backend-i18n.js";
 import {
   getLanguagePreference,
   getLocale,
@@ -605,6 +606,7 @@ export function mountApp(
         state.testingProviders.length > 0 ||
         state.pendingSettings.size > 0 ||
         Object.keys(state.settingErrors).length > 0,
+      { getLocale, translate: t, formatError: localizeUpdateError },
     );
   }
   return controller;

@@ -1124,8 +1124,7 @@ dialog::backdrop {
 .connection-status[role="alert"] {
   color: #b01e1e;
 }
-.settings-card .form-actions,
-.update-actions {
+.settings-card .form-actions {
   flex-wrap: wrap;
 }
 .settings-grid > p,

@@ -4,6 +4,8 @@ export const backendEn: Record<string, string> = {
   "アップデート中です。": "An update is already in progress.",
   "作業または別の更新が終わってから、もう一度更新を選んでください。":
     "Wait for other tasks or updates to finish, then try again.",
+  "更新を完了できませんでした。アプリを終了し、管理者に公式リリースの macOS 用 ZIP からの手動更新を依頼してください。":
+    "Could not finish the update. Quit the app and ask an administrator to update it manually using the macOS ZIP from the official release.",
   "更新済みです。アプリを終了して手動で開いてください。":
     "The update is installed. Quit the app and reopen it manually.",
   "アップデートを適用できませんでした。": "Could not apply the update.",
