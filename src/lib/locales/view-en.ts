@@ -1,12 +1,14 @@
 export const viewEn: Record<string, string> = {
   アップデート: "Software update",
   "バージョン {version}": "Version {version}",
-  "現在のバージョン {current} → {next}": "Current version {current} → {next}",
+  新しいバージョンがあります: "A new version is available",
+  現在のバージョン: "Current version",
+  新しいバージョン: "New version",
   あとで: "Later",
   このバージョンはスキップ: "Skip this version",
   更新して再起動: "Update and restart",
-  "更新後に macOS が起動を止めた場合は、配布元を確認してから新版の起動を許可してください。":
-    "If macOS blocks the app after the update, verify the source before allowing the new version to open.",
+  "更新後に macOS が起動を止めた場合は、配布元を確認してから {appName} の起動を許可してください。":
+    "If macOS blocks the app after the update, verify the source before allowing {appName} to open.",
   設定を読み込む: "Load settings",
   "検索するには、まず保存済みの設定を読み込んでください。":
     "Before searching, load your saved settings.",

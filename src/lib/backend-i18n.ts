@@ -73,6 +73,15 @@ const templates: readonly [RegExp, string][] = [
   ],
 ];
 
+/** Only show known updater messages, never raw plugin diagnostics. */
+export function localizeUpdateError(error: unknown): string {
+  return localizeBackendError(
+    typeof error === "string" && Object.hasOwn(backendEn, error)
+      ? error
+      : "アップデートを適用できませんでした。",
+  );
+}
+
 /** Translate only at the display boundary; recovery logic must retain the native error. */
 export function localizeBackendError(message: string): string {
   if (getLocale() !== "en") return message;
