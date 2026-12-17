@@ -1,8 +1,8 @@
 {
   "description": "Offline licensing inputs for components embedded in pdfmake. Component versions are not asserted; licenseSourceVersion identifies the original license text source. Bundle/source-map hashes bind this inventory to the distributed bytes.",
-  "pdfmakeVersion": "0.3.15",
-  "bundleSha256": "06589ede95b1681491332a169139a00015fc05f0328b73d3885ed23caffb0929",
-  "sourceMapSha256": "03feade8fe6647822650d5a05ad2bae224bce9eb57e967c390571a968b533ca2",
+  "pdfmakeVersion": "0.3.16",
+  "bundleSha256": "bb2746a166a6c7dc0e3676cd336a45b3edfc2909160d87b2e4263624e8a8ecf1",
+  "sourceMapSha256": "a0b79c6ce24aa8a5ed88885271fab025ff3ce03b622f578b7e4b31837f882719",
   "bundlePackages": {
     "@noble/hashes": {
       "license": "MIT",
@@ -36,10 +36,10 @@
     },
     "brotli": {
       "license": "MIT",
-      "licenseSourceVersion": "2.1.0",
+      "licenseSourceVersion": "2.2.0",
       "records": [
         {
-          "source": "https://registry.npmjs.org/brotli/2.1.0",
+          "source": "https://registry.npmjs.org/brotli/2.2.0",
           "text": "Upstream package licensing declaration: MIT\nUpstream author metadata: \"Devon Govett <devongovett@gmail.com>\"\nNo separate license/copyright file is published in this package.\n"
         },
         {
@@ -150,10 +150,10 @@
     },
     "linebreak": {
       "license": "MIT",
-      "licenseSourceVersion": "2.0.0",
+      "licenseSourceVersion": "2.1.0",
       "records": [
         {
-          "source": "npm:linebreak@2.0.0/LICENSE",
+          "source": "npm:linebreak@2.1.0/LICENSE",
           "text": "MIT License\n\nCopyright (c) 2014-present Devon Govett\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
         }
       ]

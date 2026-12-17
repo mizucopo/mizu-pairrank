@@ -337,6 +337,12 @@ describe("saved PDF output", () => {
       tag: `タグ${"e\u0301".repeat(180)}タグ終`,
       name: `項目${"e\u0301".repeat(180)}項目終`,
     },
+    {
+      description: "combining marks without a precomposed character",
+      title: `題名${"x\u0301".repeat(180)}題名終`,
+      tag: `タグ${"x\u0301".repeat(180)}タグ終`,
+      name: `項目${"x\u0301".repeat(180)}項目終`,
+    },
   ])(
     "wraps $description in titles, tags, and names in both views",
     async ({ title, tag, name }) => {
