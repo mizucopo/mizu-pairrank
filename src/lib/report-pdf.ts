@@ -53,6 +53,7 @@ type TextRun = {
   font: string;
   wordBreak: "normal" | "break-all";
   noWrap: boolean;
+  noNewLine?: false;
 };
 
 function textRuns(text: string): TextRun[] {
@@ -73,21 +74,19 @@ function textRuns(text: string): TextRun[] {
         }),
       );
     }
-    // pdfmake's break-all and emergency wrapping split UTF-16 code units.
-    // Only single-unit graphemes can use break-all; keep larger graphemes
-    // indivisible so surrogate pairs, combining marks, and ZWJ emoji survive.
-    const noWrap = segment.length > 1 && segment !== "\r\n";
-    const wordBreak = noWrap || segment === "\r\n" ? "normal" : "break-all";
+    // pdfmake 0.3.16 breaks by code point. Keep multi-code-point graphemes
+    // intact, but allow a break after each one. TextBreaker copies this
+    // internal flag from the inline after computing breaks across fragments.
+    if (points.length > 1 && segment !== "\r\n") {
+      runs.push({ text: segment, font, wordBreak: "normal", noWrap: true, noNewLine: false });
+      continue;
+    }
+    const wordBreak = segment === "\r\n" ? "normal" : "break-all";
     const last = runs[runs.length - 1];
-    if (!noWrap && last?.font === font && !last.noWrap && last.wordBreak === wordBreak) {
+    if (last?.font === font && !last.noWrap && last.wordBreak === wordBreak) {
       last.text += segment;
     } else {
-      runs.push({ text: segment, font, wordBreak, noWrap });
-      if (noWrap) {
-        // An empty inline stops pdfmake rejoining adjacent graphemes into an
-        // unbreakable word. It adds no character to the saved PDF text.
-        runs.push({ text: "", font, wordBreak: "normal", noWrap: false });
-      }
+      runs.push({ text: segment, font, wordBreak, noWrap: false });
     }
   }
   return runs;
