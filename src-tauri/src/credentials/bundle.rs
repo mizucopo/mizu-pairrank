@@ -4,15 +4,14 @@ use std::collections::BTreeMap;
 
 pub(super) const BUNDLE_ACCOUNT: &str = "credentials-v1";
 
-pub(super) const ACCOUNTS: [&str; 9] = [
+pub(super) const ACCOUNTS: [&str; 8] = [
     "brave-image-search",
-    "ollama-web-search",
     "openai-image-search",
     "openai-image-search-settings",
+    "openai-image-search-catalogs",
     "chatgpt-image-search-host",
     "chatgpt-image-search-session",
     "brave-search-verification",
-    "ollama-search-verification",
     "openai-search-verification",
 ];
 
@@ -45,7 +44,15 @@ fn decode(value: Option<String>) -> Result<Bundle, String> {
         || bundle
             .values
             .iter()
-            .any(|(key, value)| !ACCOUNTS.contains(&key.as_str()) || value.is_empty())
+            // Retain retired records in-place without allowing any direct access.
+            .any(|(key, value)| {
+                value.is_empty()
+                    || (!ACCOUNTS.contains(&key.as_str())
+                        && !matches!(
+                            key.as_str(),
+                            "ollama-web-search" | "ollama-search-verification"
+                        ))
+            })
     {
         return Err(invalid());
     }
@@ -207,6 +214,21 @@ pub(crate) mod tests {
             fake.locked_get(ACCOUNTS[0]).unwrap().as_deref(),
             Some("old")
         );
+    }
+    #[test]
+    fn retired_values_survive_updates_but_are_not_accessible() {
+        let fake = Fake::default();
+        fake.seed(BUNDLE_ACCOUNT, r#"{"version":1,"values":{"ollama-web-search":"unused","ollama-search-verification":"old","brave-image-search":"active"}}"#);
+        assert_eq!(
+            fake.locked_get("brave-image-search").unwrap().as_deref(),
+            Some("active")
+        );
+        assert!(fake.locked_get("ollama-web-search").is_err());
+        assert!(fake.locked_set("ollama-web-search", "").is_err());
+        fake.locked_set("brave-image-search", "").unwrap();
+        let remaining = decode(fake.legacy_value(BUNDLE_ACCOUNT)).unwrap().values;
+        assert_eq!(remaining["ollama-web-search"], "unused");
+        assert_eq!(remaining["ollama-search-verification"], "old");
     }
     #[test]
     fn invalid_bundle_never_gets_overwritten() {

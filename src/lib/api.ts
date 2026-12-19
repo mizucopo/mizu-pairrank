@@ -58,12 +58,14 @@ export const api: AppApi = {
       expectedRevision: pair.revision,
     }),
   undoAnswer: (listId, expectedRevision) => invoke("undo_answer", { listId, expectedRevision }),
-  searchSettings: () => invoke("search_settings"),
+  searchSettings: (openaiOnly = false) => invoke("search_settings", { openaiOnly }),
   testSearchConnection: (provider, expectedOpenai) =>
     invoke("test_search_connection", { provider, expectedOpenai }),
   setApiKey: (provider, key) => invoke("set_api_key", { provider, key }),
-  saveOpenAiSettings: (model, authMode) => invoke("save_openai_settings", { model, authMode }),
-  openAiModels: () => invokeSearch("openai_models", {}),
+  saveOpenAiSettings: (model, authMode, catalogId) =>
+    invoke("save_openai_settings", { model, authMode, catalogId }),
+  openAiModels: (authMode, profileId, catalogId) =>
+    invokeSearch("openai_models", { authMode, profileId, catalogId }),
   connectChatGpt: (newAccount) => invoke("connect_chatgpt", { newAccount }),
   selectChatGptProfile: (profileId) => invoke("select_chatgpt_profile", { profileId }),
   disconnectChatGpt: () => invoke("disconnect_chatgpt"),

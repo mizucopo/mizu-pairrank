@@ -14,7 +14,8 @@ import { AppController, answers } from "./lib/controller.js";
 import type { AppState, Modal } from "./lib/controller.js";
 import type { AppApi, SearchProvider } from "./lib/types.js";
 import { startUpdater } from "./lib/updater.js";
-import { renderApp } from "./lib/view.js";
+import { mountGui } from "./lib/tauri-gui.js";
+import { mountHints, renderApp, settingsView } from "./lib/view.js";
 
 function draftField(value: string | undefined): value is keyof AppState["drafts"] {
   return (
@@ -22,13 +23,11 @@ function draftField(value: string | undefined): value is keyof AppState["drafts"
     value === "items" ||
     value === "query" ||
     value === "braveKey" ||
-    value === "ollamaKey" ||
-    value === "openaiKey" ||
-    value === "openaiModel"
+    value === "openaiKey"
   );
 }
 function searchProvider(value: string | undefined): SearchProvider | null {
-  return value === "brave" || value === "ollama" || value === "openai" ? value : null;
+  return value === "brave" || value === "openai" ? value : null;
 }
 export function mountApp(
   root: HTMLElement,
@@ -42,6 +41,65 @@ export function mountApp(
   const controller = new AppController(backend, render, (status) => {
     if (isTauri()) void invoke("settings_write_status", { status }).catch(() => {});
   });
+  // Keep the shared dialog mounted across edits so its native focus and scroll survive.
+  const surface = document.createElement("div");
+  surface.className = "app-content";
+  root.replaceChildren(surface);
+  const settings = document.createElement("div");
+  settings.className = "gui-sections settings-grid";
+  const gui = mountGui({
+    main: root,
+    header: document.createElement("header"),
+    settings,
+    version: "",
+    translate: t,
+  });
+  const gear = gui.settingsButton!;
+  const panel = gui.settingsDialog!;
+  const close = panel.querySelector<HTMLButtonElement>(".gui-close")!;
+  const version = panel.querySelector<HTMLElement>(".gui-version")!;
+  version.hidden = true;
+  if (appVersion)
+    void appVersion.then((value) => {
+      if (value) {
+        version.textContent = "v" + value;
+        version.hidden = false;
+      }
+    });
+  gear.dataset.view = "settings";
+  // The shared button calls showModal on click. Attach it within our delegated event tree first.
+  gear.addEventListener("click", () => root.append(panel), true);
+  panel.addEventListener("cancel", (event) => {
+    if (close.disabled) event.preventDefault();
+  });
+  panel.addEventListener("close", () => {
+    if (!panel.open) controller.closeSettings();
+  });
+  function syncSettings(): void {
+    const state = controller.state;
+    const header = surface.querySelector(".page-header");
+    const title = t("設定");
+    gear.setAttribute("aria-label", title);
+    gear.title = title;
+    gear.disabled = state.busy && state.readPending !== "settings";
+    header?.append(gear);
+    if (state.view !== "settings" || state.modal) {
+      if (panel.open) panel.close();
+      panel.remove();
+      settings.replaceChildren();
+      return;
+    }
+    const top = panel.scrollTop;
+    if (!panel.isConnected) root.append(panel);
+    panel.setAttribute("aria-label", title);
+    panel.setAttribute("aria-busy", String(state.busy));
+    panel.querySelector(".gui-title")!.textContent = title;
+    close.setAttribute("aria-label", t("設定を閉じる"));
+    close.disabled = gear.disabled;
+    settings.innerHTML = settingsView(state);
+    if (!panel.open) panel.showModal();
+    panel.scrollTop = top;
+  }
   type ButtonFocus = {
     key: string;
     listId: number | null;
@@ -146,11 +204,9 @@ export function mountApp(
         listId: [
           "app-language",
           "braveKey",
-          "ollamaKey",
           "openaiKey",
           "openaiModel",
           "openai-auth-mode",
-          "chatgpt-profile",
         ].includes(focusKey)
           ? null
           : renderedListId,
@@ -163,7 +219,7 @@ export function mountApp(
             : null,
       };
     }
-    root.innerHTML = renderApp(controller.state, (path) =>
+    surface.innerHTML = renderApp(controller.state, (path) =>
       assetUrl(
         path,
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.png$/.test(path)
@@ -171,9 +227,11 @@ export function mountApp(
           : "asset",
       ),
     );
+    syncSettings();
+    mountHints(root);
     // Keep a partially entered password editable across renders, without ever
     // interpolating a secret into HTML or reading a saved key back from the OS.
-    for (const field of ["braveKey", "ollamaKey", "openaiKey"] as const) {
+    for (const field of ["braveKey", "openaiKey"] as const) {
       const input = root.querySelector<HTMLInputElement>(`#${field}`);
       if (input)
         input.value =
@@ -183,15 +241,16 @@ export function mountApp(
     }
     const languageSelect = root.querySelector<HTMLSelectElement>("#app-language");
     if (languageSelect) languageSelect.value = getLanguagePreference();
-    const footer = root.querySelector<HTMLElement>(".settings-version");
-    if (footer && appVersion) {
-      void appVersion.then((version) => {
-        if (version) footer.textContent = t("バージョン {version}", { version });
-      });
+    const models = settings.querySelector<HTMLSelectElement>("#openaiModel");
+    if (models) {
+      const selected = controller.state.drafts.openaiModel;
+      models.value = [...models.options].some((option) => option.value === selected)
+        ? selected
+        : "";
     }
     renderedListId = controller.state.active?.id ?? null;
     renderedModal = controller.state.modal;
-    const dialog = root.querySelector("dialog");
+    const dialog = surface.querySelector("dialog");
     if (dialogWasOpen && !dialog) restoreModalFocus = true;
     dialogWasOpen = Boolean(dialog);
     if (dialog instanceof HTMLDialogElement) {
@@ -205,7 +264,7 @@ export function mountApp(
     if (!controller.state.busy && !restoreModalFocus && pendingFieldFocus) {
       const field = pendingFieldFocus;
       if (
-        field.dialog === Boolean(dialog) &&
+        field.dialog === Boolean(dialog || panel.open) &&
         (field.listId === null || field.listId === controller.state.active?.id)
       ) {
         const element = [...root.querySelectorAll<HTMLElement>("[data-focus]")].find(
@@ -232,7 +291,7 @@ export function mountApp(
       pendingButtonFocus = null;
     }
     // Rendering replaces the clicked button. Keep shortcut events inside the app.
-    if (!dialog && !root.contains(document.activeElement)) {
+    if (!dialog && !panel.open && !root.contains(document.activeElement)) {
       root.focus({ preventScroll: true });
     }
     const renderedLists = root.querySelector<HTMLElement>(".lists");
@@ -265,8 +324,7 @@ export function mountApp(
       return;
     }
     const field = target.dataset.draft;
-    if (field === "openaiModel") controller.editSearchSetting("model", target.value);
-    else if (field === "braveKey" || field === "ollamaKey" || field === "openaiKey") {
+    if (field === "braveKey" || field === "openaiKey") {
       const provider = searchProvider(field.slice(0, -3));
       if (provider) controller.editSearchSetting(provider, target.value);
     } else if (draftField(field)) {
@@ -307,8 +365,8 @@ export function mountApp(
       if (target.value !== "api" && target.value !== "chatgpt") return;
       if (target.value === controller.state.openaiAuthMode) return;
       void controller.changeOpenAiAuthMode(target.value);
-    } else if (target instanceof HTMLSelectElement && target.id === "chatgpt-profile") {
-      void controller.selectChatGptProfile(target.value);
+    } else if (target instanceof HTMLSelectElement && target.id === "openaiModel") {
+      controller.editSearchSetting("model", target.value);
     } else if (target instanceof HTMLInputElement && target.dataset.tagId) {
       void controller.toggleItemTag(Number(target.dataset.tagId), target.checked);
     } else if (target instanceof HTMLInputElement && target.id === "export-include-images") {
@@ -378,6 +436,10 @@ export function mountApp(
       return;
     }
     const view = button.dataset.view;
+    if (view === "settings") {
+      pendingButtonFocus = null;
+      panel.scrollTop = 0;
+    }
     if (
       view === "items" ||
       view === "compare" ||
@@ -549,9 +611,6 @@ export function mountApp(
       case "connect-chatgpt":
         void controller.connectChatGpt();
         break;
-      case "new-chatgpt-account":
-        void controller.connectChatGpt(true);
-        break;
       case "disconnect-chatgpt":
         void controller.disconnectChatGpt();
         break;
@@ -601,6 +660,7 @@ export function mountApp(
       () =>
         state.busy ||
         state.modal !== null ||
+        state.view === "settings" ||
         state.bulkRun !== null ||
         state.drafts.items.length > 0 ||
         state.testingProviders.length > 0 ||

@@ -14,10 +14,18 @@ import type {
   ReportView,
 } from "../../src/lib/types.js";
 
+const catalog = {
+  openaiCatalogId: "catalog-id",
+  openaiModels: ["saved-model", "replacement-model"],
+  openaiModel: "saved-model",
+};
+
 const openAiSettings = {
   verifiedProviders: [] as SearchProvider[],
   openaiConfigured: false,
-  openaiModel: "gpt-6-luna",
+  openaiModel: "",
+  openaiModels: [] as string[],
+  openaiCatalogId: null,
   openaiAuthMode: "api" as const,
   chatgptConnected: false,
   chatgptSharing: false,
@@ -73,7 +81,6 @@ function backend(first = list(), second = list(2)) {
   const settings = {
     ...openAiSettings,
     braveConfigured: false,
-    ollamaConfigured: false,
     defaultProvider: "brave" as const,
   };
   return {
@@ -108,7 +115,7 @@ function backend(first = list(), second = list(2)) {
     setApiKey: vi.fn<AppApi["setApiKey"]>().mockResolvedValue(undefined),
     saveOpenAiSettings: vi
       .fn<AppApi["saveOpenAiSettings"]>()
-      .mockImplementation(async (model, mode) => [model ?? "gpt-6-luna", mode ?? "api"]),
+      .mockImplementation(async (model, mode) => [model ?? "", mode]),
     openAiModels: vi.fn<AppApi["openAiModels"]>().mockResolvedValue([]),
     connectChatGpt: vi.fn<AppApi["connectChatGpt"]>().mockResolvedValue(undefined),
     selectChatGptProfile: vi.fn<AppApi["selectChatGptProfile"]>().mockResolvedValue(undefined),
@@ -1685,7 +1692,7 @@ describe("explicit credential access", () => {
     controller.closeModal();
     await controller.checkSearchSettings();
     expect(api.searchSettings).toHaveBeenCalledOnce();
-    expect(controller.state.checkedProviders).toEqual(["brave", "ollama", "openai"]);
+    expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
   });
 
   it("keeps unknown, unset and denied status distinct and retries only on an explicit check", async () => {
@@ -1698,12 +1705,11 @@ describe("explicit credential access", () => {
     await controller.checkSearchSettings();
     expect(controller.state.settings?.braveConfigured).toBe(false);
     expect(controller.state.settings?.errors?.brave).toBeUndefined();
-    expect(controller.state.checkedProviders).toEqual(["brave", "ollama", "openai"]);
+    expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
     api.searchSettings.mockRejectedValueOnce(new Error("OSでアクセスが拒否されました。"));
     await controller.checkSearchSettings();
     expect(controller.state.settings?.errors).toEqual({
       brave: "OSでアクセスが拒否されました。",
-      ollama: "OSでアクセスが拒否されました。",
       openai: "OSでアクセスが拒否されました。",
     });
     expect(controller.availableBulkProviders()).toEqual([]);
@@ -1718,7 +1724,6 @@ describe("explicit credential access", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     await controller.checkSearchSettings();
@@ -1752,10 +1757,11 @@ describe("explicit credential access", () => {
     const api = backend();
     api.searchSettings.mockResolvedValueOnce({
       ...openAiSettings,
-      verifiedProviders: ["ollama"] as SearchProvider[],
+      verifiedProviders: ["openai"] as SearchProvider[],
       braveConfigured: false,
-      ollamaConfigured: true,
-      defaultProvider: "ollama",
+      ...catalog,
+      openaiConfigured: true,
+      defaultProvider: "openai",
     });
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
@@ -1766,11 +1772,11 @@ describe("explicit credential access", () => {
     await controller.runBulkImages();
     expect(api.autoRegisterImage).not.toHaveBeenCalled();
     await controller.checkSearchSettings();
-    expect(controller.state.bulkProvider).toBe("ollama");
+    expect(controller.state.bulkProvider).toBe("openai");
     await controller.runBulkImages();
     expect(api.autoRegisterImage.mock.calls).toEqual([
-      [1, 11, "ollama"],
-      [1, 12, "ollama"],
+      [1, 11, "openai"],
+      [1, 12, "openai"],
     ]);
     expect(api.searchSettings).toHaveBeenCalledOnce();
     expect(controller.state.bulkRun?.done).toBe(2);
@@ -1801,7 +1807,6 @@ describe("explicit credential access", () => {
         api.searchSettings.mockResolvedValueOnce({
           ...openAiSettings,
           braveConfigured: status === "error",
-          ollamaConfigured: false,
           defaultProvider: "brave",
           ...(status === "error" ? { errors: { brave: "アクセスが拒否されました。" } } : {}),
         });
@@ -1822,7 +1827,6 @@ describe("image search validation", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -1864,7 +1868,6 @@ describe("settings navigation", () => {
                   ...openAiSettings,
                   verifiedProviders: ["brave"] as SearchProvider[],
                   braveConfigured: true,
-                  ollamaConfigured: false,
                   defaultProvider: "brave",
                 });
               } else reject(new Error("abandoned settings read failed"));
@@ -1876,10 +1879,11 @@ describe("settings navigation", () => {
       await controller.openModal({ kind: "create-list" });
       const settings = {
         ...openAiSettings,
-        verifiedProviders: ["ollama"] as SearchProvider[],
+        verifiedProviders: ["openai"] as SearchProvider[],
         braveConfigured: false,
-        ollamaConfigured: true,
-        defaultProvider: "ollama" as const,
+        ...catalog,
+        openaiConfigured: true,
+        defaultProvider: "openai" as const,
       };
       let finishCurrent: () => void = () => {};
       api.searchSettings.mockImplementationOnce(
@@ -1903,7 +1907,7 @@ describe("settings navigation", () => {
       finishCurrent();
       await retry;
       expect(controller.state.settings).toEqual(settings);
-      expect(controller.state.provider).toBe("ollama");
+      expect(controller.state.provider).toBe("openai");
       expect(controller.state.drafts.items).toBe("unsaved item");
       expect(controller.state.drafts.braveKey).toBe("unsaved key");
     },
@@ -1920,7 +1924,6 @@ describe("settings navigation", () => {
       await controller.checkSearchSettings();
       expect(controller.state.settings?.errors).toEqual({
         brave: "initial settings read failed",
-        ollama: "initial settings read failed",
         openai: "initial settings read failed",
       });
       await controller.openModal({ kind: "create-list" });
@@ -1967,7 +1970,6 @@ describe("settings navigation", () => {
                 resolve({
                   ...openAiSettings,
                   braveConfigured: false,
-                  ollamaConfigured: false,
                   defaultProvider: "brave",
                 });
               } else reject(new Error("old post-write refresh failed"));
@@ -2019,10 +2021,11 @@ describe("settings navigation", () => {
           finish = () =>
             resolve({
               ...openAiSettings,
-              verifiedProviders: ["ollama"] as SearchProvider[],
+              verifiedProviders: ["openai"] as SearchProvider[],
               braveConfigured: false,
-              ollamaConfigured: true,
-              defaultProvider: "ollama",
+              ...catalog,
+              openaiConfigured: true,
+              defaultProvider: "openai",
             });
         }),
     );
@@ -2060,7 +2063,6 @@ describe("settings navigation", () => {
                   ...openAiSettings,
                   verifiedProviders: ["brave"] as SearchProvider[],
                   braveConfigured: true,
-                  ollamaConfigured: false,
                   defaultProvider: "brave",
                 });
               } else reject(new Error("old credential read failed"));
@@ -2075,10 +2077,11 @@ describe("settings navigation", () => {
       });
       const currentSettings = {
         ...openAiSettings,
-        verifiedProviders: ["ollama"] as SearchProvider[],
+        verifiedProviders: ["openai"] as SearchProvider[],
         braveConfigured: false,
-        ollamaConfigured: true,
-        defaultProvider: "ollama" as const,
+        ...catalog,
+        openaiConfigured: true,
+        defaultProvider: "openai" as const,
       };
       let current: Promise<void>;
       if (operation === "read") {
@@ -2118,7 +2121,7 @@ describe("settings navigation", () => {
       expect(controller.state.error).toBe("");
       if (operation === "read") {
         expect(controller.state.settings).toEqual(currentSettings);
-        expect(controller.state.provider).toBe("ollama");
+        expect(controller.state.provider).toBe("openai");
       } else {
         expect(controller.state.active?.id).toBe(3);
         expect(controller.state.modal).toBeNull();
@@ -2144,7 +2147,6 @@ describe("settings navigation", () => {
             ...openAiSettings,
             verifiedProviders: ["brave"] as SearchProvider[],
             braveConfigured: true,
-            ollamaConfigured: false,
             defaultProvider: "brave",
           });
         };
@@ -2170,7 +2172,7 @@ describe("settings navigation", () => {
     finish();
     await retry;
     expect(controller.state.settings?.braveConfigured).toBe(true);
-    expect(controller.state.checkedProviders).toEqual(["brave", "ollama", "openai"]);
+    expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
     expect(controller.state.error).toBe("");
     expect(api.searchSettings).toHaveBeenCalledTimes(2);
   });
@@ -2188,7 +2190,6 @@ describe("settings navigation", () => {
               ...openAiSettings,
               verifiedProviders: ["brave"] as SearchProvider[],
               braveConfigured: true,
-              ollamaConfigured: false,
               defaultProvider: "brave",
             });
         }),
@@ -2256,13 +2257,13 @@ describe("unchanged names", () => {
 });
 
 describe("credential mutation acknowledgments", () => {
-  it.each(["brave", "ollama"] as const)(
+  it.each(["brave", "openai"] as const)(
     "rejects a whitespace-only %s key without changing credentials and permits correction",
     async (provider) => {
       const api = backend();
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      const field = provider === "brave" ? "braveKey" : "ollamaKey";
+      const field = provider === "brave" ? "braveKey" : "openaiKey";
       controller.state.drafts[field] = " \t　 ";
       await controller.saveKey(provider);
       expect(controller.state.settingErrors[provider]).toBe("APIキーの形式が正しくありません。");
@@ -2286,10 +2287,11 @@ describe("credential mutation acknowledgments", () => {
       const api = backend();
       api.searchSettings.mockResolvedValueOnce({
         ...openAiSettings,
-        verifiedProviders: ["ollama"] as SearchProvider[],
+        verifiedProviders: ["openai"] as SearchProvider[],
         braveConfigured: false,
-        ollamaConfigured: true,
-        defaultProvider: "ollama",
+        ...catalog,
+        openaiConfigured: true,
+        defaultProvider: "openai",
         errors: { brave: "old read error" },
       });
       const controller = new AppController(api, vi.fn());
@@ -2300,23 +2302,22 @@ describe("credential mutation acknowledgments", () => {
       await controller.saveKey("brave", remove);
       expect(controller.state.settings?.errors?.brave).toBeUndefined();
       expect(controller.state.settings?.braveConfigured).toBe(!remove);
-      expect(controller.state.settings?.ollamaConfigured).toBe(true);
+      expect(controller.state.settings?.openaiConfigured).toBe(true);
       expect(controller.state.checkedProviders).toEqual(
-        expect.arrayContaining(["brave", "ollama"]),
+        expect.arrayContaining(["brave", "openai"]),
       );
       expect(controller.state.error).toBe("");
       expect(api.searchSettings).toHaveBeenCalledOnce();
     },
   );
 
-  it.each(["brave", "ollama"] as const)(
+  it.each(["brave", "openai"] as const)(
     "preserves an acknowledged %s key across a later explicit partial read failure",
     async (provider) => {
       const api = backend();
       api.searchSettings.mockResolvedValue({
         ...openAiSettings,
         braveConfigured: false,
-        ollamaConfigured: false,
         defaultProvider: "brave",
         errors: { [provider]: "keyring read failed" },
       });
@@ -2324,10 +2325,10 @@ describe("credential mutation acknowledgments", () => {
       await controller.initialize();
       await controller.navigate("settings");
       await controller.checkSearchSettings();
-      const configured = provider === "brave" ? "braveConfigured" : "ollamaConfigured";
+      const configured = provider === "brave" ? "braveConfigured" : "openaiConfigured";
       expect(controller.state.settings?.[configured]).toBe(false);
       expect(controller.state.checkedProviders).not.toContain(provider);
-      controller.state.drafts[provider === "brave" ? "braveKey" : "ollamaKey"] = "saved-key";
+      controller.state.drafts[provider === "brave" ? "braveKey" : "openaiKey"] = "saved-key";
       await controller.saveKey(provider);
       expect(controller.state.settings?.[configured]).toBe(true);
       expect(controller.availableBulkProviders()).not.toContain(provider);
@@ -2348,24 +2349,24 @@ describe("credential mutation acknowledgments", () => {
   it.each([
     ["brave", false, true, false, "brave"],
     ["brave", true, false, false, "brave"],
-    ["ollama", false, false, true, "brave"],
-    ["ollama", true, false, false, "brave"],
+    ["openai", false, false, true, "brave"],
+    ["openai", true, false, false, "brave"],
   ] as const)(
     "acknowledges successful %s key changes without reading the unchecked peer (remove=%s)",
-    async (provider, remove, braveConfigured, ollamaConfigured, defaultProvider) => {
+    async (provider, remove, braveConfigured, openaiConfigured, defaultProvider) => {
       const api = backend();
       api.searchSettings.mockRejectedValue(new Error("must not read credentials"));
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
       expect(controller.state.settings).toBeNull();
-      const field = provider === "brave" ? "braveKey" : "ollamaKey";
+      const field = provider === "brave" ? "braveKey" : "openaiKey";
       controller.state.drafts[field] = "saved-key";
       await controller.saveKey(provider, remove);
       expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith(provider, remove ? "" : "saved-key");
       expect(controller.state.settings).toEqual({
         ...openAiSettings,
         braveConfigured,
-        ollamaConfigured,
+        openaiConfigured,
         defaultProvider,
       });
       expect(controller.state.checkedProviders).toEqual([provider]);
@@ -2381,8 +2382,8 @@ describe("credential mutation acknowledgments", () => {
   it.each([
     ["brave", false, "brave"],
     ["brave", true, "brave"],
-    ["ollama", false, "brave"],
-    ["ollama", true, "brave"],
+    ["openai", false, "brave"],
+    ["openai", true, "brave"],
   ] as const)(
     "keeps successful %s key changes after an explicit confirmation fails (remove=%s)",
     async (provider, remove, defaultProvider) => {
@@ -2390,13 +2391,13 @@ describe("credential mutation acknowledgments", () => {
       api.searchSettings.mockResolvedValue({
         ...openAiSettings,
         braveConfigured: remove,
-        ollamaConfigured: remove,
+        openaiConfigured: remove,
         defaultProvider: "brave",
       });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
       await controller.checkSearchSettings();
-      const field = provider === "brave" ? "braveKey" : "ollamaKey";
+      const field = provider === "brave" ? "braveKey" : "openaiKey";
       controller.state.drafts[field] = "saved-key";
       api.searchSettings.mockRejectedValueOnce(new Error("keyring read failed"));
       await controller.saveKey(provider, remove);
@@ -2409,9 +2410,9 @@ describe("credential mutation acknowledgments", () => {
       expect(controller.state.settings).toMatchObject({
         ...openAiSettings,
         braveConfigured: provider === "brave" ? !remove : remove,
-        ollamaConfigured: provider === "ollama" ? !remove : remove,
+        openaiConfigured: provider === "openai" ? !remove : remove,
         defaultProvider,
-        errors: { brave: "keyring read failed", ollama: "keyring read failed" },
+        errors: { brave: "keyring read failed", openai: "keyring read failed" },
       });
       expect(controller.availableBulkProviders()).toEqual([]);
       expect(controller.state.error).toContain("keyring read failed");
@@ -2422,21 +2423,22 @@ describe("credential mutation acknowledgments", () => {
   it.each([
     ["brave", false, true],
     ["brave", true, true],
-    ["ollama", false, true],
-    ["ollama", true, true],
+    ["openai", false, true],
+    ["openai", true, true],
     ["brave", false, false],
     ["brave", true, false],
-    ["ollama", false, false],
-    ["ollama", true, false],
+    ["openai", false, false],
+    ["openai", true, false],
   ] as const)(
     "blocks a failed %s key mutation and permits retries (remove=%s, settings checked=%s)",
     async (provider, remove, checked) => {
       const api = backend();
       const settings = {
         ...openAiSettings,
-        verifiedProviders: ["brave", "ollama"] as SearchProvider[],
+        verifiedProviders: ["brave", "openai"] as SearchProvider[],
         braveConfigured: true,
-        ollamaConfigured: true,
+        ...catalog,
+        openaiConfigured: true,
         defaultProvider: "brave" as const,
       };
       api.searchSettings.mockResolvedValueOnce(settings);
@@ -2445,7 +2447,7 @@ describe("credential mutation acknowledgments", () => {
       if (checked) await controller.checkSearchSettings();
       const before = controller.state.settings;
       const known = [...controller.state.checkedProviders];
-      const field = provider === "brave" ? "braveKey" : "ollamaKey";
+      const field = provider === "brave" ? "braveKey" : "openaiKey";
       controller.state.drafts[field] = "retry-key";
       api.setApiKey.mockRejectedValueOnce(new Error("keyring write failed"));
       await controller.saveKey(provider, remove);
@@ -2465,7 +2467,9 @@ describe("credential mutation acknowledgments", () => {
       expect(api.setApiKey).toHaveBeenCalledTimes(2);
       expect(controller.state.error).toBe("");
       expect(controller.state.drafts[field]).toBe("");
-      expect(api.searchSettings).toHaveBeenCalledTimes(checked ? 1 : 0);
+      if (checked && provider === "openai" && !remove)
+        expect(api.searchSettings.mock.calls).toEqual([[], [true]]);
+      else expect(api.searchSettings).toHaveBeenCalledTimes(checked ? 1 : 0);
     },
   );
 
@@ -2473,24 +2477,25 @@ describe("credential mutation acknowledgments", () => {
     const api = backend();
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    controller.state.drafts.ollamaKey = "saved-key";
+    controller.state.drafts.openaiKey = "saved-key";
     const current = {
       ...openAiSettings,
-      verifiedProviders: ["brave", "ollama"] as SearchProvider[],
+      verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: true,
+      ...catalog,
+      openaiConfigured: true,
       defaultProvider: "brave" as const,
     };
     api.searchSettings.mockResolvedValueOnce(current);
-    await controller.saveKey("ollama");
-    expect(controller.state.checkedProviders).toEqual(["ollama"]);
+    await controller.saveKey("openai");
+    expect(controller.state.checkedProviders).toEqual(["openai"]);
     expect(controller.availableBulkProviders()).toEqual([]);
     expect(api.searchSettings).not.toHaveBeenCalled();
     await controller.checkSearchSettings();
     expect(controller.state.settings).toEqual(current);
-    expect(controller.state.checkedProviders).toEqual(expect.arrayContaining(["brave", "ollama"]));
+    expect(controller.state.checkedProviders).toEqual(expect.arrayContaining(["brave", "openai"]));
     expect(controller.state.provider).toBe("brave");
-    expect(controller.state.drafts.ollamaKey).toBe("");
+    expect(controller.state.drafts.openaiKey).toBe("");
     expect(controller.state.error).toBe("");
     expect(api.searchSettings).toHaveBeenCalledOnce();
   });
@@ -2560,7 +2565,6 @@ describe("comparison state and persistence boundaries", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -2583,7 +2587,6 @@ describe("comparison state and persistence boundaries", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     api.renameList.mockResolvedValue({ ...settled, name: "改名後" });
@@ -2612,7 +2615,6 @@ describe("comparison state and persistence boundaries", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -2637,7 +2639,6 @@ describe("comparison state and persistence boundaries", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -2665,7 +2666,6 @@ describe("comparison state and persistence boundaries", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -3496,7 +3496,6 @@ describe("comparison state and persistence boundaries", () => {
                 resolve({
                   ...openAiSettings,
                   braveConfigured: false,
-                  ollamaConfigured: false,
                   defaultProvider: "brave",
                 });
               else reject(new Error("古い設定の読み込みに失敗しました"));
@@ -3509,10 +3508,11 @@ describe("comparison state and persistence boundaries", () => {
       controller.closeModal();
       const currentSettings = {
         ...openAiSettings,
-        verifiedProviders: ["ollama"] as SearchProvider[],
+        verifiedProviders: ["openai"] as SearchProvider[],
         braveConfigured: false,
-        ollamaConfigured: true,
-        defaultProvider: "ollama" as const,
+        ...catalog,
+        openaiConfigured: true,
+        defaultProvider: "openai" as const,
       };
       let finishCurrent: (() => void) | undefined;
       let pending: Promise<void>;
@@ -3557,7 +3557,7 @@ describe("comparison state and persistence boundaries", () => {
       expect(controller.state.busy).toBe(false);
       if (operation === "read") {
         expect(controller.state.settings).toEqual(currentSettings);
-        expect(controller.state.provider).toBe("ollama");
+        expect(controller.state.provider).toBe("openai");
       }
     },
   );
@@ -3576,7 +3576,6 @@ describe("comparison state and persistence boundaries", () => {
         ...openAiSettings,
         verifiedProviders: ["brave"] as SearchProvider[],
         braveConfigured: true,
-        ollamaConfigured: false,
         defaultProvider: "brave",
       });
       const controller = new AppController(api, vi.fn());
@@ -3998,80 +3997,227 @@ describe("undoing the last comparison answer", () => {
 
 describe("OpenAI image search settings", () => {
   it.each(["api", "chatgpt"] as const)(
-    "saves and reloads a manual model ID for %s independently of credentials",
-    async (authMode) => {
+    "saves only listed choices and restores %s models and selection on restart",
+    async (mode) => {
       const api = backend();
-      let savedModel = "gpt-6-luna";
-      let savedMode: "api" | "chatgpt" = "api";
-      api.saveOpenAiSettings.mockImplementation(async (model, mode) => {
-        savedModel = model ?? savedModel;
-        savedMode = mode ?? savedMode;
-        return [savedModel, savedMode];
-      });
-      api.searchSettings.mockImplementation(async () => ({
+      const settings = {
         ...openAiSettings,
         braveConfigured: false,
-        ollamaConfigured: false,
-        defaultProvider: "brave",
-        openaiModel: savedModel,
-        openaiAuthMode: savedMode,
-      }));
+        defaultProvider: "openai" as const,
+        openaiConfigured: true,
+        openaiAuthMode: mode,
+        openaiModels: [] as string[],
+        openaiCatalogId: null as string | null,
+        chatgptConnected: mode === "chatgpt",
+        chatgptSharing: mode === "chatgpt",
+        chatgptActiveProfile: mode === "chatgpt" ? "account-a" : null,
+      };
+      api.searchSettings.mockImplementation(async () => ({ ...settings }));
+      api.saveOpenAiSettings.mockImplementation(async (model) => {
+        settings.openaiModel = model ?? "";
+        return [settings.openaiModel, mode];
+      });
+      api.openAiModels.mockImplementation(async () => {
+        settings.openaiModels = ["first", "second"];
+        settings.openaiCatalogId = "fetched";
+        return settings.openaiModels;
+      });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      controller.editSearchSetting("model", " unlisted-image-model ");
-      await controller.changeOpenAiAuthMode(authMode);
-      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(
-        "unlisted-image-model",
-        authMode,
+      await controller.checkSearchSettings();
+      controller.editSearchSetting("model", "second");
+      expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+      await controller.refreshOpenAiModels();
+      expect(api.openAiModels).toHaveBeenCalledExactlyOnceWith(
+        mode,
+        settings.chatgptActiveProfile,
+        null,
       );
-      expect(api.setApiKey).not.toHaveBeenCalled();
-      expect(api.searchSettings).not.toHaveBeenCalled();
-      expect(api.openAiModels).not.toHaveBeenCalled();
+      expect(controller.state.drafts.openaiModel).toBe("");
+      controller.editSearchSetting("model", "unlisted");
+      expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+      controller.editSearchSetting("model", "second");
+      await controller.flushSettings();
+      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("second", mode, "fetched");
       const restarted = new AppController(api, vi.fn());
       await restarted.navigate("settings");
       await restarted.checkSearchSettings();
-      expect(restarted.state.drafts.openaiModel).toBe("unlisted-image-model");
-      expect(restarted.state.openaiAuthMode).toBe(authMode);
-      expect(restarted.state.settings?.openaiModel).toBe("unlisted-image-model");
+      expect(restarted.state.drafts.openaiModel).toBe("second");
+      expect(restarted.state.openaiModels).toEqual(["first", "second"]);
+      expect(restarted.state.openaiAuthMode).toBe(mode);
+      expect(api.openAiModels).toHaveBeenCalledOnce();
     },
   );
 
-  it.each(["listed-model", "unlisted-model"])(
-    "saves %s after a model-list failure without replacing the previous list or draft",
-    async (model) => {
-      const api = backend();
-      const controller = new AppController(api, vi.fn());
-      await controller.navigate("settings");
-      api.openAiModels.mockResolvedValueOnce(["listed-model"]);
-      await controller.refreshOpenAiModels();
-      controller.state.drafts.openaiModel = model;
-      api.openAiModels.mockRejectedValueOnce(new Error("network unavailable"));
-      await controller.refreshOpenAiModels();
-      expect(controller.state.openaiModels).toEqual(["listed-model"]);
-      expect(controller.state.drafts.openaiModel).toBe(model);
-      expect(controller.state.error).toContain("直接入力して保存できます");
-      controller.editSearchSetting("model", model);
-      await controller.flushSettings();
-      expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(model, null);
-      expect(controller.state.error).toBe("");
-      expect(api.searchSettings).not.toHaveBeenCalled();
-    },
-  );
+  const connected = {
+    ...openAiSettings,
+    ...catalog,
+    openaiConfigured: true,
+    braveConfigured: true,
+    defaultProvider: "brave" as const,
+    verifiedProviders: ["brave", "openai"] as SearchProvider[],
+  };
 
-  it("keeps the model and mode draft when saving fails and allows correction", async () => {
+  it("keeps the same catalog on a failed refresh and clears a removed selection on success", async () => {
     const api = backend();
+    api.searchSettings.mockResolvedValueOnce(connected).mockResolvedValueOnce({
+      ...connected,
+      openaiModels: ["different"],
+      openaiModel: "",
+      openaiCatalogId: "updated",
+      braveConfigured: false,
+      verifiedProviders: [],
+    });
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    controller.editSearchSetting("model", "unlisted-model");
+    await controller.checkSearchSettings();
+    api.openAiModels
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce(["different"]);
+    await controller.refreshOpenAiModels();
+    expect(controller.state.error).toContain("offline");
+    expect(controller.state.openaiModels).toEqual(catalog.openaiModels);
+    expect(controller.state.drafts.openaiModel).toBe("saved-model");
+    expect(api.searchSettings).toHaveBeenCalledOnce();
+    await controller.refreshOpenAiModels();
+    expect(controller.state.openaiModels).toEqual(["different"]);
+    expect(controller.state.drafts.openaiModel).toBe("");
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
+    expect(api.searchSettings).toHaveBeenLastCalledWith(true);
+    await controller.testSearchConnection("openai");
+    expect(api.testSearchConnection).not.toHaveBeenCalled();
+    expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+  });
+
+  it("restores only the matching API key's models when switching keys and clears them on removal", async () => {
+    const api = backend();
+    api.searchSettings
+      .mockResolvedValueOnce(connected)
+      .mockResolvedValueOnce({
+        ...connected,
+        openaiModels: [],
+        openaiModel: "",
+        openaiCatalogId: null,
+      })
+      .mockResolvedValueOnce(connected);
+    const controller = new AppController(api, vi.fn());
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
+    controller.editSearchSetting("openai", "replacement-key");
+    controller.editSearchSetting("model", "replacement-model");
+    await controller.flushSettings();
+    expect(controller.state.openaiModels).toEqual([]);
+    expect(controller.state.drafts.openaiModel).toBe("");
+    expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+    controller.editSearchSetting("openai", "original-key");
+    await controller.flushSettings();
+    expect(api.searchSettings.mock.calls).toEqual([[], [true], [true]]);
+    expect(controller.state.openaiModels).toEqual(catalog.openaiModels);
+    expect(controller.state.drafts.openaiModel).toBe("saved-model");
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
+    await controller.saveKey("openai", true);
+    expect(controller.state.openaiModels).toEqual([]);
+    expect(controller.state.drafts.openaiModel).toBe("");
+    await controller.refreshOpenAiModels();
+    expect(api.openAiModels).not.toHaveBeenCalled();
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
+  });
+
+  it("does not reuse the old catalog or undo a saved API key when the new catalog read fails", async () => {
+    const api = backend();
+    api.searchSettings.mockResolvedValueOnce(connected).mockRejectedValueOnce(new Error("offline"));
+    const controller = new AppController(api, vi.fn());
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
+    controller.editSearchSetting("openai", "replacement-key");
+    await controller.flushSettings();
+    expect(api.searchSettings).toHaveBeenLastCalledWith(true);
+    expect(controller.state.drafts.openaiKey).toBe("");
+    expect(controller.state.settings?.openaiConfigured).toBe(true);
+    expect(controller.state.openaiModels).toEqual([]);
+    expect(controller.state.drafts.openaiModel).toBe("");
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
+  });
+
+  it("restores the separate selections when toggling API and ChatGPT and never falls back on a fetch failure", async () => {
+    const api = backend();
+    const plan = {
+      ...connected,
+      openaiAuthMode: "chatgpt" as const,
+      chatgptConnected: true,
+      chatgptSharing: true,
+      chatgptActiveProfile: "profile-a",
+      openaiCatalogId: "plan-id",
+      openaiModel: "plan-model",
+      openaiModels: ["plan-model"],
+    };
+    api.searchSettings
+      .mockResolvedValueOnce(connected)
+      .mockResolvedValueOnce(plan)
+      .mockResolvedValueOnce(connected);
+    const controller = new AppController(api, vi.fn());
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
+    const changing = controller.changeOpenAiAuthMode("chatgpt");
+    expect(controller.state.openaiModels).toEqual([]);
+    expect(controller.state.drafts.openaiModel).toBe("");
+    await changing;
+    api.openAiModels.mockRejectedValueOnce(new Error("offline"));
+    await controller.refreshOpenAiModels();
+    expect(api.openAiModels).toHaveBeenCalledExactlyOnceWith("chatgpt", "profile-a", "plan-id");
+    expect(controller.state.drafts.openaiModel).toBe("plan-model");
+    expect(controller.state.openaiModels).toEqual(["plan-model"]);
+    await controller.changeOpenAiAuthMode("api");
+    expect(controller.state.drafts.openaiModel).toBe("saved-model");
+    expect(controller.state.openaiModels).toEqual(catalog.openaiModels);
+    expect(api.saveOpenAiSettings.mock.calls).toEqual([
+      [null, "chatgpt", null],
+      [null, "api", null],
+    ]);
+    expect(api.openAiModels).toHaveBeenCalledOnce();
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
+  });
+
+  it("keeps a failed model change ineligible for search, then permits correction", async () => {
+    const api = backend();
+    api.searchSettings.mockResolvedValueOnce(connected);
+    const controller = new AppController(api, vi.fn());
+    await controller.navigate("settings");
+    await controller.checkSearchSettings();
     api.saveOpenAiSettings.mockRejectedValueOnce(new Error("settings write failed"));
-    await controller.changeOpenAiAuthMode("chatgpt");
-    expect(controller.state.settings).toBeNull();
-    expect(controller.state.drafts.openaiModel).toBe("unlisted-model");
-    expect(controller.state.openaiAuthMode).toBe("chatgpt");
+    controller.editSearchSetting("model", "replacement-model");
+    await controller.flushSettings();
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
     expect(controller.state.settingErrors.model).toContain("設定を保存できませんでした");
-    await controller.changeOpenAiAuthMode("chatgpt");
-    expect(controller.state.settings?.openaiModel).toBe("unlisted-model");
+    expect(controller.state.drafts.openaiModel).toBe("");
+    controller.editSearchSetting("model", "saved-model");
+    await controller.flushSettings();
+    expect(controller.state.settingErrors.model).toBeUndefined();
+    expect(controller.state.settings?.openaiModel).toBe("saved-model");
     expect(api.saveOpenAiSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires an explicit choice for manual and bulk search with a retired default", async () => {
+    const api = backend();
+    api.searchSettings.mockResolvedValue({
+      ...connected,
+      defaultProvider: "ollama" as SearchProvider,
+      verifiedProviders: ["brave"],
+    });
+    const controller = new AppController(api, vi.fn());
+    await controller.initialize();
+    await controller.openModal({ kind: "image", itemId: 11 });
+    await controller.checkSearchSettings();
+    expect(controller.state.provider).toBeNull();
+    await controller.searchImages();
+    expect(api.searchImages).not.toHaveBeenCalled();
+    controller.closeModal();
+    controller.openBulkImages();
+    await controller.checkSearchSettings();
+    expect(controller.state.bulkProvider).toBeNull();
+    await controller.runBulkImages();
+    expect(api.autoRegisterImage).not.toHaveBeenCalled();
+    expect(api.testSearchConnection).not.toHaveBeenCalled();
   });
 
   it("ignores a model list response after leaving settings, including while another write is busy", async () => {
@@ -4079,6 +4225,13 @@ describe("OpenAI image search settings", () => {
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
     await controller.navigate("settings");
+    api.searchSettings.mockResolvedValueOnce({
+      ...connected,
+      openaiModels: [],
+      openaiModel: "",
+      openaiCatalogId: null,
+    });
+    await controller.checkSearchSettings();
     let finishModels = (_models: string[]) => {};
     api.openAiModels.mockImplementationOnce(
       () =>
@@ -4101,7 +4254,7 @@ describe("OpenAI image search settings", () => {
     finishModels(["late-model"]);
     await reading;
     expect(controller.state.openaiModels).toEqual([]);
-    expect(controller.state.drafts.openaiModel).toBe("gpt-6-luna");
+    expect(controller.state.drafts.openaiModel).toBe("");
     expect(controller.state.busy).toBe(true);
     finishWrite(list());
     await writing;
@@ -4123,10 +4276,11 @@ describe("OpenAI image search settings", () => {
       const api = backend(initial);
       const settings = {
         ...openAiSettings,
-        verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
+        verifiedProviders: ["brave", "openai"] as SearchProvider[],
         braveConfigured: true,
-        ollamaConfigured: true,
+        ...catalog,
         openaiConfigured: true,
+        openaiModels: ["archived-model"],
         openaiModel: "archived-model",
         defaultProvider: "openai" as const,
       };
@@ -4163,9 +4317,9 @@ describe("OpenAI image search settings", () => {
     const api = backend();
     const settings = {
       ...openAiSettings,
-      verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
+      verifiedProviders: ["brave", "openai"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: true,
+      ...catalog,
       openaiConfigured: true,
       openaiModel: "saved-model",
       defaultProvider: "openai" as const,
@@ -4179,7 +4333,8 @@ describe("OpenAI image search settings", () => {
     await controller.checkSearchSettings();
     expect(controller.state.provider).toBe("openai");
     expect(controller.state.settings).toMatchObject(settings);
-    expect(controller.state.drafts.openaiModel).toBe("saved-model");
+    expect(controller.state.drafts.openaiModel).toBe("");
+    expect(controller.state.openaiModels).toEqual([]);
     expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
   });
 
@@ -4191,7 +4346,7 @@ describe("OpenAI image search settings", () => {
         ...openAiSettings,
         verifiedProviders: ["openai"] as SearchProvider[],
         braveConfigured: false,
-        ollamaConfigured: false,
+        ...catalog,
         openaiConfigured: true,
         openaiAuthMode: authMode,
         chatgptConnected: authMode === "chatgpt",
@@ -4217,16 +4372,16 @@ describe("OpenAI image search settings", () => {
 });
 
 describe("ChatGPT status transitions", () => {
-  it("keeps explicitly selected OpenAI and the saved model when connecting or changing an account with healthy peers", async () => {
+  it("keeps the selected provider without carrying a model across ChatGPT accounts", async () => {
     const api = backend();
     const saved = {
       ...openAiSettings,
-      verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
+      verifiedProviders: ["brave", "openai"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: true,
+      ...catalog,
       openaiConfigured: true,
       openaiAuthMode: "chatgpt" as const,
-      openaiModel: "saved-unlisted-model",
+      openaiModel: "saved-model",
       chatgptConnected: true,
       chatgptSharing: true,
       chatgptAccount: "first@example.org",
@@ -4235,6 +4390,9 @@ describe("ChatGPT status transitions", () => {
     api.searchSettings.mockResolvedValueOnce(saved).mockResolvedValue({
       ...saved,
       chatgptAccount: "second@example.org",
+      openaiModel: "",
+      openaiModels: [],
+      openaiCatalogId: null,
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -4243,8 +4401,8 @@ describe("ChatGPT status transitions", () => {
     controller.state.openaiModels = ["old-account-model"];
     await controller.connectChatGpt(true);
     expect(controller.state.provider).toBe("openai");
-    expect(controller.state.settings?.openaiModel).toBe("saved-unlisted-model");
-    expect(controller.state.drafts.openaiModel).toBe("saved-unlisted-model");
+    expect(controller.state.settings?.openaiModel).toBe("");
+    expect(controller.state.drafts.openaiModel).toBe("");
     expect(controller.state.settings?.chatgptAccount).toBe("second@example.org");
     expect(controller.state.openaiModels).toEqual([]);
     expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
@@ -4256,9 +4414,9 @@ describe("ChatGPT status transitions", () => {
       const api = backend();
       const saved = {
         ...openAiSettings,
-        verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
+        verifiedProviders: ["brave", "openai"] as SearchProvider[],
         braveConfigured: true,
-        ollamaConfigured: true,
+        ...catalog,
         openaiConfigured: true,
         openaiAuthMode: "chatgpt" as const,
         chatgptConnected: true,
@@ -4308,6 +4466,16 @@ describe("ChatGPT status transitions", () => {
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
     await controller.checkSearchSettings();
+    api.searchSettings.mockResolvedValue({
+      ...openAiSettings,
+      braveConfigured: false,
+      defaultProvider: "brave",
+      openaiAuthMode: "chatgpt",
+      openaiConfigured: true,
+      chatgptConnected: true,
+      chatgptSharing: true,
+      chatgptActiveProfile: "target",
+    });
     controller.state.openaiModels = ["api-model"];
     controller.state.openaiAuthMode = "chatgpt";
     await controller.refreshOpenAiModels();
@@ -4315,7 +4483,7 @@ describe("ChatGPT status transitions", () => {
     await controller.changeOpenAiAuthMode("chatgpt");
     expect(controller.state.openaiModels).toEqual([]);
     await controller.refreshOpenAiModels();
-    expect(api.openAiModels).toHaveBeenCalledOnce();
+    expect(api.openAiModels).toHaveBeenCalledExactlyOnceWith("chatgpt", "target", null);
   });
 });
 
@@ -4325,7 +4493,6 @@ describe("independent OpenAI credential settings", () => {
     const settings = {
       ...openAiSettings,
       braveConfigured: false,
-      ollamaConfigured: false,
       openaiAuthMode: "chatgpt" as const,
       defaultProvider: "openai" as const,
       errors: { openai: "ChatGPTの接続を確認してください。" },
@@ -4347,12 +4514,11 @@ describe("independent OpenAI credential settings", () => {
 });
 
 describe("initial saved OpenAI preferences", () => {
-  it("shows persisted model and mode on a first partial credential read failure", async () => {
+  it("does not offer a legacy manual model on a first partial credential read failure", async () => {
     const api = backend();
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
       braveConfigured: false,
-      ollamaConfigured: false,
       openaiModel: "persisted-unlisted-model",
       openaiAuthMode: "chatgpt",
       defaultProvider: "brave",
@@ -4361,7 +4527,7 @@ describe("initial saved OpenAI preferences", () => {
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
     await controller.checkSearchSettings();
-    expect(controller.state.drafts.openaiModel).toBe("persisted-unlisted-model");
+    expect(controller.state.drafts.openaiModel).toBe("");
     expect(controller.state.openaiAuthMode).toBe("chatgpt");
     expect(controller.state.settings?.openaiModel).toBe("persisted-unlisted-model");
     expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
@@ -4372,12 +4538,12 @@ describe("ChatGPT connection status confirmation", () => {
   function connectedSettings() {
     return {
       ...openAiSettings,
-      verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
+      verifiedProviders: ["brave", "openai"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: true,
+      ...catalog,
       openaiConfigured: true,
       openaiAuthMode: "chatgpt" as const,
-      openaiModel: "saved-unlisted-model",
+      openaiModel: "saved-model",
       chatgptConnected: true,
       chatgptSharing: true,
       chatgptAccount: "first@example.org",
@@ -4391,6 +4557,9 @@ describe("ChatGPT connection status confirmation", () => {
     api.searchSettings.mockResolvedValueOnce(saved).mockResolvedValueOnce({
       ...saved,
       chatgptAccount: "second@example.org",
+      openaiModel: "",
+      openaiModels: [],
+      openaiCatalogId: null,
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -4405,8 +4574,8 @@ describe("ChatGPT connection status confirmation", () => {
     expect(controller.state.settings?.chatgptAccount).toBe("second@example.org");
     expect(controller.state.settings?.chatgptConnected).toBe(true);
     expect(controller.state.settings?.chatgptSharing).toBe(true);
-    expect(controller.state.settings?.openaiModel).toBe("saved-unlisted-model");
-    expect(controller.state.drafts.openaiModel).toBe("saved-unlisted-model");
+    expect(controller.state.settings?.openaiModel).toBe("");
+    expect(controller.state.drafts.openaiModel).toBe("");
     expect(controller.state.provider).toBe("openai");
     expect(controller.availableBulkProviders()).not.toContain("openai");
     expect(controller.state.error).toBe(
@@ -4448,11 +4617,11 @@ describe("ChatGPT connection status confirmation", () => {
       await controller.connectChatGpt(true);
       expect(controller.state.settings).toMatchObject({
         ...saved,
-        verifiedProviders: ["brave", "ollama"],
+        verifiedProviders: ["brave"],
       });
       expect(controller.state.settings?.errors?.openai).toBe("status read failed");
       expect(controller.state.provider).toBe("openai");
-      expect(controller.state.drafts.openaiModel).toBe("saved-unlisted-model");
+      expect(controller.state.drafts.openaiModel).toBe("");
       expect(controller.state.checkedProviders).not.toContain("openai");
       expect(controller.availableBulkProviders()).not.toContain("openai");
       expect(controller.state.error).toContain(
@@ -4499,12 +4668,12 @@ describe("saved ChatGPT profiles", () => {
   function profileSettings() {
     return {
       ...openAiSettings,
-      verifiedProviders: ["brave", "ollama", "openai"] as SearchProvider[],
+      verifiedProviders: ["brave", "openai"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: true,
+      ...catalog,
       openaiConfigured: true,
       openaiAuthMode: "chatgpt" as const,
-      openaiModel: "saved-unlisted-model",
+      openaiModel: "saved-model",
       chatgptConnected: true,
       chatgptSharing: true,
       chatgptAccount: "same@example.org",
@@ -4514,12 +4683,15 @@ describe("saved ChatGPT profiles", () => {
     };
   }
 
-  it("switches to a stored profile without authentication and preserves model, mode, provider, results and drafts", async () => {
+  it("restores the target profile catalog and retains search results and unrelated drafts", async () => {
     const api = backend();
     const saved = profileSettings();
     api.searchSettings.mockResolvedValueOnce(saved).mockResolvedValueOnce({
       ...saved,
       chatgptActiveProfile: "issued-client-b",
+      openaiCatalogId: "profile-b",
+      openaiModel: "profile-b-model",
+      openaiModels: ["profile-b-model"],
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -4535,23 +4707,21 @@ describe("saved ChatGPT profiles", () => {
     controller.state.candidates = [candidate];
     controller.state.searched = true;
     controller.editImageSearchSettings();
-    controller.state.drafts.openaiModel = "unsaved-model-draft";
-    controller.state.openaiAuthMode = "api";
     controller.state.drafts.openaiKey = "unsaved-key";
     controller.state.openaiModels = ["previous-account-model"];
     await controller.selectChatGptProfile("issued-client-b");
     expect(api.selectChatGptProfile).toHaveBeenCalledExactlyOnceWith("issued-client-b");
     expect(controller.state.settings?.chatgptProfiles).toEqual(profiles);
     expect(controller.state.settings?.chatgptActiveProfile).toBe("issued-client-b");
-    expect(controller.state.settings?.openaiModel).toBe("saved-unlisted-model");
+    expect(controller.state.settings?.openaiModel).toBe("profile-b-model");
     expect(controller.state.settings?.openaiAuthMode).toBe("chatgpt");
     expect(controller.state.provider).toBe("openai");
-    expect(controller.state.drafts.openaiModel).toBe("unsaved-model-draft");
-    expect(controller.state.openaiAuthMode).toBe("api");
+    expect(controller.state.drafts.openaiModel).toBe("profile-b-model");
+    expect(controller.state.openaiAuthMode).toBe("chatgpt");
     expect(controller.state.drafts.openaiKey).toBe("unsaved-key");
     expect(controller.state.candidates).toEqual([candidate]);
     expect(controller.state.searched).toBe(true);
-    expect(controller.state.openaiModels).toEqual([]);
+    expect(controller.state.openaiModels).toEqual(["profile-b-model"]);
     expect(api.connectChatGpt).not.toHaveBeenCalled();
     expect(api.openAiModels).not.toHaveBeenCalled();
     expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
@@ -4626,9 +4796,7 @@ describe("saved ChatGPT profiles", () => {
       expect(controller.state.settings?.chatgptActiveProfile).toBe("issued-client-a");
       expect(controller.state.provider).toBe("openai");
       expect(controller.availableBulkProviders()).not.toContain("openai");
-      expect(controller.availableBulkProviders()).toEqual(
-        expect.arrayContaining(["brave", "ollama"]),
-      );
+      expect(controller.availableBulkProviders()).toEqual(["brave"]);
       expect(api.selectChatGptProfile).not.toHaveBeenCalled();
     },
   );
@@ -4659,13 +4827,11 @@ describe("saved ChatGPT profiles", () => {
       expect(controller.state.settings?.chatgptProfiles).toEqual(profiles);
       expect(controller.state.settings?.chatgptActiveProfile).toBe("issued-client-a");
       expect(controller.state.settings?.chatgptAccount).toBe("same@example.org");
-      expect(controller.state.settings?.openaiModel).toBe("saved-unlisted-model");
+      expect(controller.state.settings?.openaiModel).toBe("saved-model");
       expect(controller.state.provider).toBe("openai");
       expect(controller.state.error).toContain("registry read failed");
       expect(controller.availableBulkProviders()).not.toContain("openai");
-      expect(controller.availableBulkProviders()).toEqual(
-        expect.arrayContaining(["brave", "ollama"]),
-      );
+      expect(controller.availableBulkProviders()).toEqual(["brave"]);
       expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
       expect(api.connectChatGpt).not.toHaveBeenCalled();
     },
@@ -4694,17 +4860,18 @@ describe("OpenAI settings read recovery", () => {
     ...openAiSettings,
     verifiedProviders: ["openai"] as SearchProvider[],
     braveConfigured: false,
-    ollamaConfigured: false,
+    ...catalog,
     openaiConfigured: true,
+    openaiModels: ["persisted-model"],
     openaiModel: "persisted-model",
     defaultProvider: "openai" as const,
   };
 
-  it("selects healthy OpenAI on the first settings read when both peers fail", async () => {
+  it("selects healthy OpenAI on the first settings read when Brave fails", async () => {
     const api = backend();
     api.searchSettings.mockResolvedValue({
       ...settings,
-      errors: { brave: "Brave keyring denied", ollama: "Ollama keyring denied" },
+      errors: { brave: "Brave keyring denied" },
     });
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
@@ -4718,7 +4885,7 @@ describe("OpenAI settings read recovery", () => {
   });
 
   it.each(["before initial read", "after initial read"] as const)(
-    "keeps unsaved model and authentication-mode edits made %s when checking credentials",
+    "ignores unlisted draft values made %s when checking credentials",
     async (timing) => {
       const api = backend();
       api.searchSettings.mockResolvedValue(settings);
@@ -4728,8 +4895,8 @@ describe("OpenAI settings read recovery", () => {
       controller.state.drafts.openaiModel = "unsaved-manual-model";
       controller.state.openaiAuthMode = "chatgpt";
       await controller.checkSearchSettings();
-      expect(controller.state.drafts.openaiModel).toBe("unsaved-manual-model");
-      expect(controller.state.openaiAuthMode).toBe("chatgpt");
+      expect(controller.state.drafts.openaiModel).toBe("persisted-model");
+      expect(controller.state.openaiAuthMode).toBe("api");
       expect(controller.state.settings?.openaiModel).toBe("persisted-model");
       expect(controller.state.settings?.openaiAuthMode).toBe("api");
       expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
@@ -4758,6 +4925,8 @@ describe("OpenAI settings read recovery", () => {
       });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
+      await controller.checkSearchSettings();
+      api.searchSettings.mockClear();
       const modelsRead = controller.refreshOpenAiModels();
       await controller.navigate("items");
       await controller.navigate("settings");
@@ -4769,7 +4938,7 @@ describe("OpenAI settings read recovery", () => {
       expect(callsWhileNativeBusy).toBe(0);
       expect(api.searchSettings).toHaveBeenCalledOnce();
       expect(controller.state.settings).toEqual(settings);
-      expect(controller.state.openaiModels).toEqual([]);
+      expect(controller.state.openaiModels).toEqual(["persisted-model"]);
       expect(controller.state.error).toBe("");
       expect(controller.state.busy).toBe(false);
     },
@@ -4809,7 +4978,6 @@ describe("bulk image registration lifecycle", () => {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
-      ollamaConfigured: false,
       defaultProvider: "brave",
     });
     const changed = vi.fn();
@@ -4835,7 +5003,7 @@ describe("bulk image registration lifecycle", () => {
     const running = controller.runBulkImages();
     expect(api.autoRegisterImage.mock.calls).toEqual([[1, 11, "brave"]]);
     expect(controller.state.bulkRun).toMatchObject({ done: 0, total: 2, running: true });
-    controller.state.bulkProvider = "ollama";
+    controller.state.bulkProvider = "openai";
     controller.state.active!.items.reverse();
     changed.mockClear();
     first.resolve("registered");
@@ -4967,9 +5135,9 @@ describe("search verification across concurrent changes", () => {
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
       braveConfigured: true,
-      ollamaConfigured: true,
+      ...catalog,
       openaiConfigured: true,
-      verifiedProviders: ["brave", "ollama", "openai"],
+      verifiedProviders: ["brave", "openai"],
       defaultProvider: "brave",
     });
     const controller = new AppController(api, vi.fn());
@@ -4993,15 +5161,19 @@ describe("search verification across concurrent changes", () => {
       );
       const test = controller.testSearchConnection(provider);
       expect(controller.availableBulkProviders()).not.toContain(provider);
-      expect(controller.availableBulkProviders()).toContain("ollama");
+      expect(controller.availableBulkProviders()).toContain(
+        provider === "openai" ? "brave" : "openai",
+      );
       await controller.testSearchConnection(provider);
       expect(api.testSearchConnection).toHaveBeenCalledOnce();
-      controller.editSearchSetting(field, "new-value");
+      controller.editSearchSetting(field, field === "model" ? "replacement-model" : "new-value");
       await controller.flushSettings();
       finish();
       await test;
       expect(controller.availableBulkProviders()).not.toContain(provider);
-      expect(controller.availableBulkProviders()).toContain("ollama");
+      expect(controller.availableBulkProviders()).toContain(
+        provider === "openai" ? "brave" : "openai",
+      );
       await controller.testSearchConnection(provider);
       expect(controller.availableBulkProviders()).toContain(provider);
     },
@@ -5021,7 +5193,7 @@ describe("search verification across concurrent changes", () => {
     const writing = controller.flushSettings();
     controller.editSearchSetting("brave", "second");
     controller.editSearchSetting("brave", "final");
-    controller.editSearchSetting("ollama", "other");
+    controller.editSearchSetting("openai", "other");
     const testing = controller.testSearchConnection("brave");
     expect(api.setApiKey.mock.calls).toEqual([["brave", "first"]]);
     expect(api.testSearchConnection).not.toHaveBeenCalled();
@@ -5031,13 +5203,13 @@ describe("search verification across concurrent changes", () => {
     expect(api.setApiKey.mock.calls).toEqual([
       ["brave", "first"],
       ["brave", "final"],
-      ["ollama", "other"],
+      ["openai", "other"],
     ]);
     expect(api.testSearchConnection).toHaveBeenCalledExactlyOnceWith("brave", null);
     expect(controller.availableBulkProviders()).toEqual(["brave"]);
     await controller.saveKey("brave", true);
     expect(controller.availableBulkProviders()).toEqual([]);
-    expect(controller.state.settings?.ollamaConfigured).toBe(true);
+    expect(controller.state.settings?.openaiConfigured).toBe(true);
   });
 
   it("holds close from the first keystroke through the last queued write", async () => {
@@ -5055,33 +5227,68 @@ describe("search verification across concurrent changes", () => {
     controller.editSearchSetting("brave", "first");
     expect(status.mock.calls).toEqual([["pending"]]);
     const writing = controller.flushSettings();
-    controller.editSearchSetting("ollama", "last");
+    controller.editSearchSetting("openai", "last");
     finish();
     await writing;
     expect(status.mock.calls).toEqual([["pending"]]);
     await controller.flushSettings();
     expect(status.mock.calls).toEqual([["pending"], ["saved"]]);
     api.setApiKey.mockRejectedValueOnce(new Error("access denied"));
-    controller.editSearchSetting("ollama", "replacement");
+    controller.editSearchSetting("openai", "replacement");
     await controller.flushSettings();
     expect(status).toHaveBeenLastCalledWith("failed");
   });
 
-  it("keeps the stored mode or model on the first edit before loading settings", async () => {
+  it("preserves a queued mode switch while an API key write is in flight", async () => {
     const { api, controller } = setup();
     await controller.navigate("settings");
-    api.saveOpenAiSettings.mockResolvedValueOnce(["replacement", "chatgpt"]);
-    controller.editSearchSetting("model", "replacement");
-    await controller.flushSettings();
-    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("replacement", null);
+    let finish!: () => void;
+    api.setApiKey.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    api.searchSettings.mockResolvedValueOnce({
+      ...openAiSettings,
+      ...catalog,
+      braveConfigured: false,
+      defaultProvider: "openai",
+      openaiConfigured: true,
+      openaiAuthMode: "chatgpt",
+      chatgptConnected: true,
+      chatgptSharing: true,
+      chatgptActiveProfile: "picked",
+    });
+    controller.editSearchSetting("openai", "key");
+    const writing = controller.flushSettings();
+    const changing = controller.changeOpenAiAuthMode("chatgpt");
+    finish();
+    await Promise.all([writing, changing]);
+    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(null, "chatgpt", null);
     expect(controller.state.openaiAuthMode).toBe("chatgpt");
-    const restarted = new AppController(api, vi.fn());
-    await restarted.navigate("settings");
-    api.saveOpenAiSettings.mockResolvedValueOnce(["stored", "chatgpt"]);
-    await restarted.changeOpenAiAuthMode("chatgpt");
-    expect(api.saveOpenAiSettings).toHaveBeenLastCalledWith(null, "chatgpt");
-    expect(restarted.state.drafts.openaiModel).toBe("stored");
-    expect(api.searchSettings).not.toHaveBeenCalled();
+    expect(controller.state.drafts.openaiModel).toBe("saved-model");
+    expect(controller.state.drafts.openaiKey).toBe("");
+  });
+
+  it("does not send a model from the previous mode when switching before an explicit read", async () => {
+    const { api, controller } = setup();
+    await controller.navigate("settings");
+    api.searchSettings.mockResolvedValueOnce({
+      ...openAiSettings,
+      braveConfigured: false,
+      defaultProvider: "brave",
+      openaiAuthMode: "chatgpt",
+      openaiConfigured: true,
+      chatgptConnected: true,
+      chatgptSharing: true,
+      ...catalog,
+    });
+    await controller.changeOpenAiAuthMode("chatgpt");
+    expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(null, "chatgpt", null);
+    expect(api.searchSettings).toHaveBeenCalledExactlyOnceWith(true);
+    expect(controller.state.drafts.openaiModel).toBe("saved-model");
+    expect(controller.state.checkedProviders).toEqual(["openai"]);
   });
 
   it("prevents stale reads during a test and handles unrelated search rejection independently", async () => {
@@ -5096,7 +5303,7 @@ describe("search verification across concurrent changes", () => {
           finish = resolve;
         }),
     );
-    const testing = controller.testSearchConnection("ollama");
+    const testing = controller.testSearchConnection("openai");
     await controller.checkSearchSettings();
     expect(api.searchSettings).toHaveBeenCalledOnce();
     await controller.navigate("items");
@@ -5108,7 +5315,7 @@ describe("search verification across concurrent changes", () => {
     });
     await controller.searchImages();
     expect(api.searchImages).toHaveBeenCalledOnce();
-    expect(controller.availableBulkProviders()).toEqual(["ollama", "openai"]);
+    expect(controller.availableBulkProviders()).toEqual(["openai"]);
   });
 
   it("revokes only OpenAI on catalog auth rejection and keeps it on network failure", async () => {
@@ -5121,7 +5328,7 @@ describe("search verification across concurrent changes", () => {
     await controller.refreshOpenAiModels();
     expect(controller.availableBulkProviders()).toContain("openai");
     await controller.refreshOpenAiModels();
-    expect(controller.availableBulkProviders()).toEqual(["brave", "ollama"]);
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
   });
 
   it("never tests the old key after a rejected autosave or leaks its diagnostic", async () => {
@@ -5134,7 +5341,7 @@ describe("search verification across concurrent changes", () => {
     expect(controller.state.settingErrors.brave).toContain("保存できませんでした");
     expect(controller.state.settingErrors.brave).not.toContain("do-not-display");
     expect(api.testSearchConnection).not.toHaveBeenCalled();
-    expect(controller.availableBulkProviders()).toEqual(["ollama", "openai"]);
+    expect(controller.availableBulkProviders()).toEqual(["openai"]);
   });
 
   it.each(["manual", "bulk"] as const)(
@@ -5158,7 +5365,7 @@ describe("search verification across concurrent changes", () => {
         await controller.runBulkImages();
         expect(api.autoRegisterImage).toHaveBeenCalledOnce();
       }
-      expect(controller.availableBulkProviders()).toEqual(["ollama", "openai"]);
+      expect(controller.availableBulkProviders()).toEqual(["openai"]);
     },
   );
 });

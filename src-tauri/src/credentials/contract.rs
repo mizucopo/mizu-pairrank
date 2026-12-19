@@ -19,7 +19,7 @@ type ItemId = (String, String);
 fn provider(field: &str) -> CredentialKind {
     CredentialKind::ApiKey(match field {
         "provider-a" => SearchProvider::Brave,
-        "provider-b" => SearchProvider::Ollama,
+        "provider-b" => SearchProvider::Openai,
         _ => panic!("unknown provider"),
     })
 }
@@ -260,7 +260,7 @@ impl CredentialHarness {
         } else {
             match field {
                 "provider-a" => "brave-image-search",
-                "provider-b" => "ollama-web-search",
+                "provider-b" => "openai-image-search",
                 "session" => "chatgpt-image-search-session",
                 _ => panic!("unknown legacy field"),
             }
@@ -315,16 +315,15 @@ mod tests {
     use super::*;
     use CredentialKind::{ApiKey, ChatGptHost, ChatGptSession, OpenAiSettings, SearchVerification};
 
-    fn credentials(session: &str) -> [(CredentialKind, &str); 9] {
+    fn credentials(session: &str) -> [(CredentialKind, &str); 8] {
         [
             (ApiKey(SearchProvider::Brave), "brave"),
-            (ApiKey(SearchProvider::Ollama), "ollama"),
             (ApiKey(SearchProvider::Openai), "openai"),
             (OpenAiSettings, "model-settings"),
+            (CredentialKind::OpenAiCatalogs, "catalogs"),
             (ChatGptHost, "host"),
             (ChatGptSession, session),
             (SearchVerification(SearchProvider::Brave), "brave-check"),
-            (SearchVerification(SearchProvider::Ollama), "ollama-check"),
             (SearchVerification(SearchProvider::Openai), "openai-check"),
         ]
     }
@@ -369,8 +368,8 @@ mod tests {
                 assert!(store.credentials.get(kind).unwrap().is_none());
                 store.credentials.set(kind, value).unwrap();
             }
-            // Eight normal passwords, one manifest and 52 raw parts on Windows.
-            let current = if windows { 8 + 1 + 52 } else { 1 };
+            // Six normal passwords, two manifests and 53 raw parts on Windows.
+            let current = if windows { 6 + 2 + 53 } else { 1 };
             assert_eq!(store.item_count(), current + 1);
             {
                 let state = store.state.lock().unwrap();

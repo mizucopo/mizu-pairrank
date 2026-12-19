@@ -18,6 +18,7 @@ pub(crate) enum CredentialKind {
     ApiKey(SearchProvider),
     SearchVerification(SearchProvider),
     OpenAiSettings,
+    OpenAiCatalogs,
     ChatGptHost,
     ChatGptSession,
 }
@@ -169,17 +170,14 @@ impl SystemCredentials {
     pub(crate) fn account(kind: CredentialKind) -> &'static str {
         match kind {
             CredentialKind::ApiKey(SearchProvider::Brave) => "brave-image-search",
-            CredentialKind::ApiKey(SearchProvider::Ollama) => "ollama-web-search",
             CredentialKind::ApiKey(SearchProvider::Openai) => "openai-image-search",
             CredentialKind::SearchVerification(SearchProvider::Brave) => {
                 "brave-search-verification"
             }
-            CredentialKind::SearchVerification(SearchProvider::Ollama) => {
-                "ollama-search-verification"
-            }
             CredentialKind::SearchVerification(SearchProvider::Openai) => {
                 "openai-search-verification"
             }
+            CredentialKind::OpenAiCatalogs => "openai-image-search-catalogs",
             CredentialKind::OpenAiSettings => "openai-image-search-settings",
             CredentialKind::ChatGptHost => "chatgpt-image-search-host",
             CredentialKind::ChatGptSession => "chatgpt-image-search-session",
@@ -193,7 +191,6 @@ impl CredentialStore for SystemCredentials {
         // services independent, including during interactive ChatGPT sign-in.
         match provider {
             SearchProvider::Brave => self.shared_file_lock(".brave-search.lock"),
-            SearchProvider::Ollama => self.shared_file_lock(".ollama-search.lock"),
             SearchProvider::Openai => self.lock_session(),
         }
     }
@@ -226,9 +223,18 @@ impl CredentialStore for SystemCredentials {
             let _guard = self.bundle_lock()?;
             return bundle::get(&self.vault, Self::account(kind));
         }
-        if kind == CredentialKind::ChatGptSession {
+        if matches!(
+            kind,
+            CredentialKind::ChatGptSession | CredentialKind::OpenAiCatalogs
+        ) {
             let _guard = self.shared_file_lock(".chatgpt-chunks.lock")?;
-            return session_chunks::get(&self.vault);
+            return session_chunks::get(&self.vault, Self::account(kind)).map_err(|error| {
+                if kind == CredentialKind::OpenAiCatalogs {
+                    "保存されたOpenAIのモデル一覧を読み取れませんでした。".into()
+                } else {
+                    error
+                }
+            });
         }
         self.vault.read(Self::account(kind))
     }
@@ -238,9 +244,18 @@ impl CredentialStore for SystemCredentials {
             let _guard = self.bundle_lock()?;
             return bundle::set(&self.vault, Self::account(kind), key);
         }
-        if kind == CredentialKind::ChatGptSession {
+        if matches!(
+            kind,
+            CredentialKind::ChatGptSession | CredentialKind::OpenAiCatalogs
+        ) {
             let _guard = self.shared_file_lock(".chatgpt-chunks.lock")?;
-            return session_chunks::set(&self.vault, key);
+            return session_chunks::set(&self.vault, Self::account(kind), key).map_err(|error| {
+                if kind == CredentialKind::OpenAiCatalogs {
+                    "OpenAIのモデル一覧を保存できませんでした。".into()
+                } else {
+                    error
+                }
+            });
         }
         let account = Self::account(kind);
         if key.is_empty() {

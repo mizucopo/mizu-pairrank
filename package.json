@@ -28,7 +28,6 @@
   },
   "dependencies": {
     "@tauri-apps/api": "~2.13.0",
-    "@tauri-apps/plugin-updater": "^2.14.1",
     "pdfmake": "0.3.16",
     "unicode-segmenter": "0.17.3"
   },

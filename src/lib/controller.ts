@@ -74,7 +74,8 @@ export type AppState = {
   candidates: ImageCandidate[];
   searched: boolean;
   readPending: ReadKind | null;
-  provider: SearchProvider;
+  provider: SearchProvider | null;
+  settingsReturnView: Exclude<View, "settings">;
   openaiAuthMode: OpenAiAuthMode;
   openaiModels: string[];
   imageSearchReturn: { itemId: number; listId: number; view: View } | null;
@@ -83,7 +84,6 @@ export type AppState = {
     items: string;
     query: string;
     braveKey: string;
-    ollamaKey: string;
     openaiKey: string;
     openaiModel: string;
   };
@@ -98,10 +98,9 @@ export const answers: { value: Preference; label: string; key: string }[] = [
 ];
 
 export const tagNameMaxLength = 30;
-const searchProviders = ["brave", "ollama", "openai"] as const;
+const searchProviders = ["brave", "openai"] as const;
 const configuredField = {
   brave: "braveConfigured",
-  ollama: "ollamaConfigured",
   openai: "openaiConfigured",
 } as const;
 
@@ -109,9 +108,10 @@ function initialSearchSettings(): SearchSettings {
   return {
     verifiedProviders: [],
     braveConfigured: false,
-    ollamaConfigured: false,
     openaiConfigured: false,
-    openaiModel: "gpt-6-luna",
+    openaiModel: "",
+    openaiModels: [],
+    openaiCatalogId: null,
     openaiAuthMode: "api",
     chatgptConnected: false,
     chatgptSharing: false,
@@ -131,7 +131,8 @@ function hasCredentials(state: AppState, provider: SearchProvider): boolean {
     settings.errors?.[provider] === undefined &&
     (provider !== "openai" ||
       (settings.openaiAuthMode === state.openaiAuthMode &&
-        settings.openaiModel === state.drafts.openaiModel.trim() &&
+        settings.openaiModel === state.drafts.openaiModel &&
+        settings.openaiModels.includes(settings.openaiModel) &&
         (settings.openaiAuthMode === "api" ||
           (settings.chatgptConnected && settings.chatgptSharing)))),
   );
@@ -144,23 +145,34 @@ function hasSaveError(state: AppState, provider: SearchProvider): boolean {
   );
 }
 
+function openAiReady(state: AppState): boolean {
+  const settings = state.settings;
+  return Boolean(
+    !state.busy &&
+    !state.pendingSettings.has("model") &&
+    settings?.openaiAuthMode === state.openaiAuthMode &&
+    settings.openaiConfigured &&
+    settings.errors?.openai === undefined &&
+    state.checkedProviders.includes("openai") &&
+    (state.openaiAuthMode === "api"
+      ? !state.pendingSettings.has("openai") && !state.settingErrors.openai
+      : settings.chatgptConnected && settings.chatgptSharing),
+  );
+}
+
+export function canFetchOpenAiModels(state: AppState): boolean {
+  return openAiReady(state) && !state.testingProviders.includes("openai");
+}
+
 export function canTestSearchConnection(state: AppState, provider: SearchProvider): boolean {
   if (state.busy || state.testingProviders.includes(provider) || hasSaveError(state, provider))
     return false;
   if (provider === "openai") {
-    if (!state.drafts.openaiModel.trim()) return false;
-    if (state.openaiAuthMode === "chatgpt")
-      return Boolean(
-        state.settings?.chatgptConnected &&
-        state.settings.chatgptSharing &&
-        state.settings.errors?.openai === undefined,
-      );
+    return canFetchOpenAiModels(state) && state.openaiModels.includes(state.drafts.openaiModel);
   }
   if (state.pendingSettings.has(provider)) return Boolean(state.drafts[`${provider}Key`].trim());
   return Boolean(
-    state.settings?.[configuredField[provider]] &&
-    state.settings.errors?.[provider] === undefined &&
-    (provider !== "openai" || state.settings.openaiAuthMode === "api"),
+    state.settings?.[configuredField[provider]] && state.settings.errors?.[provider] === undefined,
   );
 }
 
@@ -180,7 +192,6 @@ export function configuredSearchProviders(state: AppState): SearchProvider[] {
 // IPC and network diagnostics may contain submitted values. Only display fixed messages.
 function settingError(error: unknown, fallback: string): string {
   const message = errorMessage(error);
-  if (message === "OpenAIのモデルIDを入力してください。") return t(message);
   return Object.hasOwn(backendEn, message)
     ? localizeBackendError(message)
     : localizeBackendError(t(fallback));
@@ -227,6 +238,7 @@ export class AppController {
     searched: false,
     readPending: null,
     provider: "brave",
+    settingsReturnView: "items",
     openaiAuthMode: "api",
     openaiModels: [],
     imageSearchReturn: null,
@@ -235,31 +247,32 @@ export class AppController {
       items: "",
       query: "",
       braveKey: "",
-      ollamaKey: "",
       openaiKey: "",
-      openaiModel: "gpt-6-luna",
+      openaiModel: "",
     },
   };
 
   private readonly connectionRevisions = new Map<SearchProvider, symbol>();
-  private readonly openAiEdits = new Set<"model" | "mode">();
   private readonly tests = new Map<SearchProvider, symbol>();
   private readonly writes = new SettingWrites(
     (field) => (field === "model" ? this.writeOpenAiSettings() : this.writeKey(field)),
     (field, error) => {
       this.state.pendingSettings.delete(field);
-      if (error !== undefined)
+      if (error !== undefined) {
+        // Restore the placeholder so even a one-model catalog allows a retry.
+        if (field === "model") this.state.drafts.openaiModel = "";
         this.state.settingErrors[field] = settingError(
           error,
           "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。",
         );
+      }
       if (!this.state.pendingSettings.size)
         this.writeStatus?.(Object.keys(this.state.settingErrors).length ? "failed" : "saved");
       this.changed();
     },
   );
   private selectedSearchProvider = false;
-  private openAiKeySaved = false;
+  private hasLoadedOpenAiCatalog = false;
   private readRequest: symbol | null = null;
   private settingsRead: Promise<unknown> | null = null;
   private skippedPairs: { ids: ItemPair; remainingAnswers: number }[] = [];
@@ -368,6 +381,8 @@ export class AppController {
     this.cancelRead("settings");
     if (this.state.busy) return;
     this.state.imageSearchReturn = null;
+    if (view === "settings" && this.state.view !== "settings")
+      this.state.settingsReturnView = this.state.view;
     if (view === "compare") {
       // Resuming a converged list resets its ranking window and invalidates undo.
       if (this.lastAnswer && this.state.active?.convergence.converged) {
@@ -383,6 +398,18 @@ export class AppController {
     this.state.view = view;
     this.state.modal = null;
     this.state.error = "";
+    this.changed();
+  }
+
+  closeSettings(): void {
+    if (this.state.view !== "settings" || this.state.modal) return;
+    this.cancelRead("settings");
+    if (this.state.busy) return;
+    // Returning to an existing comparison must not request a new pair or reset undo.
+    this.state.view = this.state.settingsReturnView;
+    this.state.imageSearchReturn = null;
+    this.state.error = "";
+    this.state.notice = "";
     this.changed();
   }
 
@@ -402,7 +429,7 @@ export class AppController {
     const missing = this.state.active.items.filter((item) => !item.image);
     const providers = this.availableBulkProviders();
     if (!missing.length) return;
-    this.state.bulkProvider = providers.length === 1 ? providers[0]! : null;
+    this.state.bulkProvider = this.onlyBulkProvider(providers);
     this.state.bulkRun = null;
     this.state.error = "";
     this.state.modal = { kind: "bulk-image" };
@@ -468,26 +495,33 @@ export class AppController {
             this.acceptSettings({
               ...initialSearchSettings(),
               ...this.state.settings,
-              errors: { brave: message, ollama: message, openai: message },
+              errors: { brave: message, openai: message },
             });
           }
           throw error;
         }
       },
       (settings) => {
-        if (settings) {
-          const firstLoad = this.state.settings === null;
-          const previous = this.state.settings ?? initialSearchSettings();
-          if (firstLoad || settings.errors?.openai === undefined) {
-            if (this.state.drafts.openaiModel === previous.openaiModel)
-              this.state.drafts.openaiModel = settings.openaiModel;
-            if (this.state.openaiAuthMode === previous.openaiAuthMode)
-              this.state.openaiAuthMode = settings.openaiAuthMode;
-          }
-          this.acceptSettings(settings);
-        }
+        if (settings) this.acceptSettings(settings);
       },
     );
+  }
+
+  private acceptOpenAiSettings(current: SearchSettings): void {
+    // A mode change or catalog fetch checks only OpenAI. Keep Brave's independent state.
+    const previous = this.state.settings ?? initialSearchSettings();
+    const settings = {
+      ...current,
+      braveConfigured: previous.braveConfigured,
+      defaultProvider: previous.defaultProvider,
+      verifiedProviders: [
+        ...previous.verifiedProviders.filter((provider) => provider === "brave"),
+        ...current.verifiedProviders.filter((provider) => provider === "openai"),
+      ],
+    };
+    if (previous.errors?.brave !== undefined)
+      settings.errors = { ...settings.errors, brave: previous.errors.brave };
+    this.acceptSettings(settings, ["openai"]);
   }
 
   private acceptSettings(
@@ -511,15 +545,18 @@ export class AppController {
         (provider) => provider !== "openai",
       );
     }
-    if (current.openaiAuthMode === "api" && current.errors?.openai === undefined)
-      this.openAiKeySaved = current.openaiConfigured;
     for (const provider of searchProviders) {
       if (current.errors?.[provider] !== undefined) {
         const field = configuredField[provider];
         settings[field] = this.state.settings?.[field] ?? false;
-        if (provider === "openai" && this.state.settings) {
+        if (
+          provider === "openai" &&
+          this.state.settings &&
+          current.openaiAuthMode === this.state.settings.openaiAuthMode
+        ) {
           settings.openaiModel = this.state.settings.openaiModel;
-          settings.openaiAuthMode = this.state.settings.openaiAuthMode;
+          settings.openaiModels = this.state.settings.openaiModels;
+          settings.openaiCatalogId = this.state.settings.openaiCatalogId;
           settings.chatgptConnected = this.state.settings.chatgptConnected;
           settings.chatgptSharing = this.state.settings.chatgptSharing;
           settings.chatgptAccount = this.state.settings.chatgptAccount;
@@ -527,6 +564,28 @@ export class AppController {
           settings.chatgptActiveProfile = this.state.settings.chatgptActiveProfile;
         }
       }
+    }
+    if (checked.includes("openai")) {
+      if (current.errors?.openai === undefined || !previous)
+        this.state.openaiAuthMode = settings.openaiAuthMode;
+      if (current.errors?.openai === undefined && this.state.settingErrors.model) {
+        delete this.state.settingErrors.model;
+        if (!this.state.pendingSettings.size && !Object.keys(this.state.settingErrors).length)
+          this.writeStatus?.("saved");
+      }
+      this.state.openaiModels =
+        settings.openaiAuthMode === this.state.openaiAuthMode &&
+        settings.openaiConfigured &&
+        settings.openaiCatalogId &&
+        settings.errors?.openai === undefined &&
+        (settings.openaiAuthMode === "api" ||
+          (settings.chatgptConnected && settings.chatgptSharing))
+          ? settings.openaiModels
+          : [];
+      if (this.state.openaiModels.length) this.hasLoadedOpenAiCatalog = true;
+      this.state.drafts.openaiModel = this.state.openaiModels.includes(settings.openaiModel)
+        ? settings.openaiModel
+        : "";
     }
     this.state.settings = settings;
     this.state.checkedProviders = searchProviders.filter(
@@ -537,19 +596,32 @@ export class AppController {
     this.updateProviders();
   }
 
+  private onlyBulkProvider(providers: SearchProvider[]): SearchProvider | null {
+    const preferred = this.state.settings?.defaultProvider;
+    return providers.length === 1 && preferred && searchProviders.includes(preferred)
+      ? providers[0]!
+      : null;
+  }
+
   private updateProviders(): void {
     const providers = configuredSearchProviders(this.state);
     // Choose an initial provider only once. A removed or failed selection
     // requires an explicit new choice, even when only one alternative remains.
-    if (!this.selectedSearchProvider && providers.length) {
-      const preferred = this.state.settings!.defaultProvider;
-      this.state.provider = providers.includes(preferred) ? preferred : providers[0]!;
-      this.selectedSearchProvider = true;
+    if (!this.selectedSearchProvider && this.state.settings) {
+      const preferred = this.state.settings.defaultProvider;
+      if (!preferred || !searchProviders.includes(preferred)) {
+        // A retired provider in an older setting requires an explicit new choice.
+        this.state.provider = null;
+        this.selectedSearchProvider = true;
+      } else if (providers.length) {
+        this.state.provider = providers.includes(preferred) ? preferred : providers[0]!;
+        this.selectedSearchProvider = true;
+      }
     }
     if (this.state.modal?.kind === "bulk-image" && !this.state.bulkRun) {
       if (this.state.bulkProvider) {
         if (!providers.includes(this.state.bulkProvider)) this.state.bulkProvider = null;
-      } else if (providers.length === 1) this.state.bulkProvider = providers[0]!;
+      } else this.state.bulkProvider = this.onlyBulkProvider(providers);
     }
   }
 
@@ -1212,7 +1284,7 @@ export class AppController {
       return;
     }
     const provider = this.state.provider;
-    if (!this.availableBulkProviders().includes(provider)) {
+    if (!provider || !this.availableBulkProviders().includes(provider)) {
       this.state.error = t("疎通テストに成功した検索元を選択してください。");
       this.changed();
       return;
@@ -1311,10 +1383,10 @@ export class AppController {
   editSearchSetting(field: Setting, value: string): void {
     if (this.state.view !== "settings" || this.state.modal || this.state.busy) return;
     if (field === "model") {
-      this.openAiEdits.add("model");
+      if (!openAiReady(this.state) || !this.state.openaiModels.includes(value)) return;
       this.state.drafts.openaiModel = value;
     } else this.state.drafts[`${field}Key` as const] = value;
-    void this.queueSetting(field, false);
+    void this.queueSetting(field, field === "model");
   }
 
   flushSettings(): Promise<void> | null {
@@ -1332,15 +1404,44 @@ export class AppController {
     const key = draft.trim();
     if (draft && !key) throw new Error("APIキーの形式が正しくありません。");
     await this.api.setApiKey(provider, key);
+    // Restore A → B → A after an explicit catalog load. Never probe Brave or
+    // initiate credential reads just because a first key was typed.
+    let restored: SearchSettings | null = null;
+    if (
+      provider === "openai" &&
+      key &&
+      this.hasLoadedOpenAiCatalog &&
+      this.state.openaiAuthMode === "api"
+    ) {
+      if (this.settingsRead) await this.settingsRead.catch(() => undefined);
+      // A failed restore cannot undo the key save. Fall back to an empty selector.
+      const current = await this.api.searchSettings(true).catch(() => null);
+      if (
+        current?.openaiAuthMode === "api" &&
+        current.openaiConfigured &&
+        current.errors?.openai === undefined
+      )
+        restored = current;
+    }
     return () => {
       this.state.drafts[field] = "";
-      if (provider === "openai") this.openAiKeySaved = Boolean(key);
-      if (provider === "openai" && this.state.settings?.openaiAuthMode === "chatgpt") return;
+      // A late API key acknowledgement must not undo a queued switch to ChatGPT.
+      if (
+        provider === "openai" &&
+        (this.state.openaiAuthMode === "chatgpt" ||
+          this.state.settings?.openaiAuthMode === "chatgpt")
+      )
+        return;
       const settings: SearchSettings = {
         ...initialSearchSettings(),
         ...this.state.settings,
         [configuredField[provider]]: Boolean(key),
       };
+      if (provider === "openai") {
+        settings.openaiModel = restored?.openaiModel ?? "";
+        settings.openaiModels = restored?.openaiModels ?? [];
+        settings.openaiCatalogId = restored?.openaiCatalogId ?? null;
+      }
       if (settings.errors) {
         settings.errors = { ...settings.errors };
         delete settings.errors[provider];
@@ -1352,31 +1453,30 @@ export class AppController {
 
   async changeOpenAiAuthMode(mode: OpenAiAuthMode): Promise<void> {
     if (this.state.view !== "settings" || this.state.modal || this.state.busy) return;
-    this.openAiEdits.add("mode");
     this.state.openaiAuthMode = mode;
+    this.state.openaiModels = [];
+    this.state.drafts.openaiModel = "";
     await this.queueSetting("model", true);
   }
 
   private async writeOpenAiSettings(): Promise<() => void> {
-    const draft = this.state.drafts.openaiModel.trim();
-    if (!draft) throw new Error("OpenAIのモデルIDを入力してください。");
-    // Defaults on the unopened form must not overwrite the other saved field.
+    const draft = this.state.drafts.openaiModel;
     const [model, authMode] = await this.api.saveOpenAiSettings(
-      this.openAiEdits.has("model") ? draft : null,
-      this.openAiEdits.has("mode") ? this.state.openaiAuthMode : null,
+      draft || null,
+      this.state.openaiAuthMode,
+      draft ? this.state.settings!.openaiCatalogId : null,
     );
+    if (!draft) {
+      if (this.settingsRead) await this.settingsRead.catch(() => undefined);
+      const settings = await this.api.searchSettings(true);
+      return () => this.acceptOpenAiSettings(settings);
+    }
     return () => {
-      this.openAiEdits.clear();
-      this.state.openaiAuthMode = authMode;
-      const settings = { ...initialSearchSettings(), ...this.state.settings };
-      if (settings.openaiAuthMode !== authMode) {
-        this.state.openaiModels = [];
-        settings.openaiConfigured =
-          authMode === "chatgpt"
-            ? settings.chatgptConnected && settings.chatgptSharing
-            : this.openAiKeySaved;
-      }
-      this.state.settings = { ...settings, openaiModel: model, openaiAuthMode: authMode };
+      this.state.settings = {
+        ...this.state.settings!,
+        openaiModel: model,
+        openaiAuthMode: authMode,
+      };
       this.state.drafts.openaiModel = model;
     };
   }
@@ -1439,6 +1539,7 @@ export class AppController {
   editImageSearchSettings(): void {
     const modal = this.state.modal;
     if (this.state.busy || modal?.kind !== "image" || !this.state.active) return;
+    if (this.state.view !== "settings") this.state.settingsReturnView = this.state.view;
     this.state.imageSearchReturn = {
       itemId: modal.itemId,
       listId: this.state.active.id,
@@ -1467,27 +1568,35 @@ export class AppController {
   }
 
   async refreshOpenAiModels(): Promise<void> {
-    if (this.state.view !== "settings" || this.state.modal || this.tests.has("openai")) return;
-    if (this.state.settings && this.state.openaiAuthMode !== this.state.settings.openaiAuthMode)
+    if (this.state.view !== "settings" || this.state.modal || !canFetchOpenAiModels(this.state))
       return;
+    const settings = this.state.settings!;
+    const mode = settings.openaiAuthMode;
+    const profile = mode === "chatgpt" ? settings.chatgptActiveProfile : null;
     await this.performRead(
       "settings",
       async () => {
         try {
-          return await this.readSettings(() =>
-            this.runSearch("openai", () => this.api.openAiModels()),
-          );
+          return await this.readSettings(async () => {
+            const request = this.readRequest;
+            await this.runSearch("openai", () =>
+              this.api.openAiModels(mode, profile, settings.openaiCatalogId),
+            );
+            if (this.readRequest !== request) return null;
+            // The native side associates the list and selection with this exact credential.
+            return this.api.searchSettings(true);
+          });
         } catch (error) {
           throw new Error(
-            t("モデル一覧を取得できませんでした: {error} モデルIDは直接入力して保存できます。", {
+            t("モデル一覧を取得できませんでした: {error}", {
               error: localizeBackendError(t(errorMessage(error))),
             }),
             { cause: error },
           );
         }
       },
-      (models) => {
-        if (models) this.state.openaiModels = models;
+      (current) => {
+        if (current) this.acceptOpenAiSettings(current);
       },
     );
   }
@@ -1499,6 +1608,7 @@ export class AppController {
       if (writes) await writes;
       this.invalidateConnection("openai");
       this.state.openaiModels = [];
+      this.state.drafts.openaiModel = "";
       let failure: string | null = null;
       try {
         await this.api.connectChatGpt(newAccount);
@@ -1523,6 +1633,7 @@ export class AppController {
       if (writes) await writes;
       this.invalidateConnection("openai");
       this.state.openaiModels = [];
+      this.state.drafts.openaiModel = "";
       let failure: string | null = null;
       try {
         await this.api.selectChatGptProfile(profileId);
@@ -1579,6 +1690,7 @@ export class AppController {
       if (writes) await writes;
       this.invalidateConnection("openai");
       this.state.openaiModels = [];
+      this.state.drafts.openaiModel = "";
       let failure: string | null = null;
       try {
         await this.api.disconnectChatGpt();

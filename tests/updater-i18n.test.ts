@@ -8,8 +8,7 @@ import { languageStorageKey } from "../src/lib/i18n.js";
 import { mountApp } from "../src/main.js";
 
 async function offerUpdate() {
-  const download = vi.fn().mockResolvedValue(11);
-  const install = vi.fn().mockResolvedValue(undefined);
+  const download = vi.fn().mockResolvedValue(null);
   const skip = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("isTauri", true);
   mockIPC((command, args) => {
@@ -18,14 +17,10 @@ async function offerUpdate() {
         return [];
       case "plugin:app|version":
         return "1.2.2";
-      case "plugin:updater|check":
+      case "check_update":
         return { rid: 7, currentVersion: "1.2.2", version: "1.2.4+build.7" };
-      case "should_offer_update":
-        return true;
       case "download_update":
         return download(args);
-      case "install_update":
-        return install(args);
       case "skip_update":
         return skip(args);
     }
@@ -34,20 +29,21 @@ async function offerUpdate() {
   document.body.append(root);
   const controller = mountApp(root, api);
   await controller.initialize();
-  await controller.navigate("settings");
   const dialog = await vi.waitFor(() => {
-    const prompt = document.querySelector<HTMLDialogElement>("dialog[open]");
+    const prompt = document.querySelector<HTMLDialogElement>("#app-update-dialog[open]");
     if (!prompt) throw new Error("Missing update offer");
     return prompt;
   });
-  function changeLanguage(language: string) {
+  async function changeLanguage(language: string) {
+    await controller.navigate("settings");
     const select = root.querySelector<HTMLSelectElement>("#app-language")!;
     select.value = language;
     select.dispatchEvent(new Event("change", { bubbles: true }));
+    await controller.navigate("items");
   }
   const status = dialog.querySelector<HTMLElement>("[role=status]")!;
-  const apply = dialog.querySelector<HTMLButtonElement>(".app-update-primary")!;
-  return { dialog, status, apply, controller, changeLanguage, download, install, skip };
+  const save = dialog.querySelector<HTMLButtonElement>(".app-update-primary")!;
+  return { dialog, status, save, changeLanguage, download, skip };
 }
 
 afterEach(() => {
@@ -66,7 +62,6 @@ describe("localized update offers", () => {
     ["system", "ja-JP", "ja"],
   ])("uses %s with system language %s", async (preference, language, locale) => {
     vi.spyOn(navigator, "languages", "get").mockReturnValue(["fr-FR", language]);
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
     localStorage.setItem(languageStorageKey, preference);
     const { dialog, skip } = await offerUpdate();
     const english = locale === "en";
@@ -84,12 +79,13 @@ describe("localized update offers", () => {
       "1.2.4+build.7",
     ]);
     const note = dialog.querySelector("[role=note]")?.textContent;
-    expect(note).toContain(english ? "If macOS blocks" : "更新後に macOS が起動を止めた場合");
-    expect(note).toContain("Mizu Pairrank");
+    expect(note).toContain(
+      english ? "Extract and install the update manually" : "展開とインストールは手動",
+    );
     expect([...dialog.querySelectorAll("footer button")].map((item) => item.textContent)).toEqual(
       english
-        ? ["Skip this version", "Later", "Update and restart"]
-        : ["このバージョンはスキップ", "あとで", "更新して再起動"],
+        ? ["Skip this version", "Later", "Download ZIP"]
+        : ["このバージョンはスキップ", "あとで", "ZIP をダウンロード"],
     );
     const close = dialog.querySelector<HTMLButtonElement>("header button")!;
     expect(close.getAttribute("aria-label")).toBe(english ? "Close" : "閉じる");
@@ -99,14 +95,12 @@ describe("localized update offers", () => {
   });
 
   it("translates a failed skip and retries only on request", async () => {
-    vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const { dialog, changeLanguage, skip, status } = await offerUpdate();
-    expect(dialog.textContent).not.toContain("macOS");
     const button = dialog.querySelector<HTMLButtonElement>(".app-update-skip")!;
     skip.mockRejectedValueOnce(new Error("write failed"));
     button.click();
     await vi.waitFor(() => expect(status.textContent).toContain("保存できません"));
-    changeLanguage("en");
+    await changeLanguage("en");
     expect(button.textContent).toBe("Skip this version");
     expect(status.textContent).toBe("Could not save the version to skip.");
     expect(skip).toHaveBeenCalledOnce();
@@ -115,60 +109,69 @@ describe("localized update offers", () => {
     expect(skip).toHaveBeenLastCalledWith({ rid: 7, version: "1.2.4+build.7" });
   });
 
-  it("relocalizes an interrupted download and reuses it after confirmation", async () => {
-    const { controller, dialog, status, apply, changeLanguage, download, install } =
-      await offerUpdate();
-    apply.click();
-    await controller.openModal({ kind: "create-list" });
-    expect(dialog.open).toBe(false);
-    await vi.waitFor(() => expect(status.textContent).toContain("作業が終わってから"));
-    changeLanguage("en");
-    controller.closeModal();
-    expect(dialog.open).toBe(true);
-    expect(dialog.textContent).not.toMatch(/[ぁ-んァ-ヶ一-龯]/u);
-    expect(status.textContent).toContain("Finish your work");
-    expect(install).not.toHaveBeenCalled();
-    apply.click();
-    expect(download).toHaveBeenCalledExactlyOnceWith({ rid: 7 });
-    expect(install).toHaveBeenCalledExactlyOnceWith({ rid: 11 });
+  it("translates Save As cancellation and preserves the exact saved path on retry", async () => {
+    const { dialog, status, save, changeLanguage, download } = await offerUpdate();
+    save.click();
+    await vi.waitFor(() => expect(status.textContent).toBe("保存をキャンセルしました。"));
+    await changeLanguage("en");
+    expect(status.textContent).toBe("Save canceled.");
+    expect(save.disabled).toBe(false);
+    const path = "/Downloads/テスト {path} $&.zip";
+    download.mockResolvedValueOnce(path);
+    save.click();
+    expect(status.textContent).toBe("Downloading…");
+    expect(save.disabled).toBe(true);
+    await vi.waitFor(() => expect(status.textContent).toBe(`ZIP saved to ${path}`));
+    expect(dialog.querySelector("[autofocus]")?.textContent).toBe("Close");
+    await changeLanguage("ja");
+    expect(status.textContent).toBe(`ZIP を保存しました。${path}`);
+    expect(save.disabled).toBe(true);
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(download).toHaveBeenLastCalledWith({ rid: 7 });
   });
 
   it.each([
-    ["download", "このアップデートは利用できません。", "This update is unavailable."],
-    ["download", "アップデート中です。", "An update is already in progress."],
+    ["このアップデートは利用できません。", "This update is unavailable."],
     [
-      "install",
-      "作業または別の更新が終わってから、もう一度更新を選んでください。",
-      "Wait for other tasks or updates to finish, then try again.",
+      "この OS とアーキテクチャに対応する ZIP がありません。",
+      "No ZIP is available for this operating system and architecture.",
     ],
     [
-      "install",
-      "更新を完了できませんでした。アプリを終了し、管理者に公式リリースの macOS 用 ZIP からの手動更新を依頼してください。",
-      "Could not finish the update. Quit the app and ask an administrator to update it manually using the macOS ZIP from the official release.",
+      "配布元に接続できませんでした。もう一度お試しください。",
+      "Could not connect to the download server. Try again.",
     ],
     [
-      "install",
-      "更新済みです。アプリを終了して手動で開いてください。",
-      "The update is installed. Quit the app and reopen it manually.",
+      "配布 ZIP のサイズまたは SHA-256 を確認できませんでした。",
+      "Could not verify the ZIP file size or SHA-256 digest.",
     ],
-    ["install", "アップデートを適用できませんでした。", "Could not apply the update."],
-    ["download", new Error("invalid signature"), "Could not apply the update."],
-    ["install", "未登録のエラー", "Could not apply the update."],
-  ] as const)("retranslates progress and %s failure (%s)", async (stage, error, message) => {
-    const offer = await offerUpdate();
-    const { status, apply, changeLanguage } = offer;
-    offer[stage].mockRejectedValueOnce(error);
-    apply.click();
-    expect(status.textContent).toBe("アップデート中…");
-    changeLanguage("en");
-    expect(status.textContent).toBe("Updating…");
-    expect(apply.disabled).toBe(true);
-    await vi.waitFor(() => expect(status.textContent).toBe(message));
-    expect(apply.disabled).toBe(false);
-    changeLanguage("ja");
+    [
+      "選択した場所に ZIP を保存できませんでした。",
+      "Could not save the ZIP to the selected location.",
+    ],
+    [
+      "同名のファイルがあります。別の名前か場所を選んでください。",
+      "A file with this name already exists. Choose a different name or location.",
+    ],
+    ["ダウンロードをキャンセルしました。", "Download canceled."],
+    [
+      "最新版が変わりました。アプリを開き直して確認してください。",
+      "The latest version has changed. Reopen the app to check again.",
+    ],
+    ["ファイル名の末尾に .zip を指定してください。", "The file name must end in .zip."],
+    [new Error("raw diagnostics"), "Could not download the ZIP."],
+    ["未登録のエラー", "Could not download the ZIP."],
+  ] as const)("retranslates ZIP download failure (%s)", async (error, message) => {
+    const { download, save, status, changeLanguage } = await offerUpdate();
+    download.mockRejectedValueOnce(error);
+    save.click();
+    expect(status.textContent).toBe("ダウンロード中…");
+    expect(save.disabled).toBe(true);
+    await vi.waitFor(() => expect(save.disabled).toBe(false));
     expect(status.textContent).toBe(
-      message === "Could not apply the update." ? "アップデートを適用できませんでした。" : error,
+      message === "Could not download the ZIP." ? "ZIP をダウンロードできませんでした。" : error,
     );
-    expect(offer[stage]).toHaveBeenCalledOnce();
+    await changeLanguage("en");
+    expect(status.textContent).toBe(message);
+    expect(download).toHaveBeenCalledOnce();
   });
 });

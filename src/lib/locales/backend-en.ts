@@ -1,14 +1,20 @@
 // Exact native error messages only. Never apply this dictionary to user content.
 export const backendEn: Record<string, string> = {
   "このアップデートは利用できません。": "This update is unavailable.",
-  "アップデート中です。": "An update is already in progress.",
-  "作業または別の更新が終わってから、もう一度更新を選んでください。":
-    "Wait for other tasks or updates to finish, then try again.",
-  "更新を完了できませんでした。アプリを終了し、管理者に公式リリースの macOS 用 ZIP からの手動更新を依頼してください。":
-    "Could not finish the update. Quit the app and ask an administrator to update it manually using the macOS ZIP from the official release.",
-  "更新済みです。アプリを終了して手動で開いてください。":
-    "The update is installed. Quit the app and reopen it manually.",
-  "アップデートを適用できませんでした。": "Could not apply the update.",
+  "この OS とアーキテクチャに対応する ZIP がありません。":
+    "No ZIP is available for this operating system and architecture.",
+  "配布元に接続できませんでした。もう一度お試しください。":
+    "Could not connect to the download server. Try again.",
+  "配布 ZIP のサイズまたは SHA-256 を確認できませんでした。":
+    "Could not verify the ZIP file size or SHA-256 digest.",
+  "選択した場所に ZIP を保存できませんでした。": "Could not save the ZIP to the selected location.",
+  "同名のファイルがあります。別の名前か場所を選んでください。":
+    "A file with this name already exists. Choose a different name or location.",
+  "ダウンロードをキャンセルしました。": "Download canceled.",
+  "最新版が変わりました。アプリを開き直して確認してください。":
+    "The latest version has changed. Reopen the app to check again.",
+  "ファイル名の末尾に .zip を指定してください。": "The file name must end in .zip.",
+  "ZIP をダウンロードできませんでした。": "Could not download the ZIP.",
   "選択したモデルで画像検索を利用できません。": "Image search is unavailable for this model.",
   "画像検索の設定で疎通テストを実行してください。":
     "Run a connection test in image search settings.",
@@ -352,15 +358,19 @@ export const backendEn: Record<string, string> = {
     "Image search queries must be no more than 400 characters and 50 words.",
   "OpenAIのモデル一覧の要求を作成できませんでした。":
     "Could not create the OpenAI model list request.",
+  "保存されたOpenAIのモデル一覧を読み取れませんでした。":
+    "Could not read the saved OpenAI model list.",
+  "OpenAIのモデル一覧を保存できませんでした。": "Could not save the OpenAI model list.",
+  "一覧からOpenAIのモデルを選択してください。": "Choose an OpenAI model from the list.",
   "OpenAIのモデル一覧を読み取れませんでした。": "Could not read the OpenAI model list.",
   "OpenAIの画像検索の要求を作成できませんでした。":
     "Could not create the OpenAI image search request.",
   "OpenAIの応答がサイズ上限を超えました。": "The OpenAI response exceeded the size limit.",
   "OpenAIのモデル一覧の形式が不正です。": "The OpenAI model list format is invalid.",
-  "ChatGPTプランの利用上限に達しました。「利用状況を管理」で確認してください。":
-    "Your ChatGPT plan usage limit was reached. Check Manage usage.",
-  "ChatGPTプランの使用を現在利用できません。「利用状況を管理」で確認して再試行してください。":
-    "ChatGPT plan usage is currently unavailable. Check Manage usage and try again.",
+  "ChatGPTプランの利用上限に達しました。設定のアカウント名から利用状況を確認してください。":
+    "Your ChatGPT plan usage limit was reached. Select your account name in Settings to check usage.",
+  "ChatGPTプランの使用を現在利用できません。設定のアカウント名から利用状況を確認して再試行してください。":
+    "ChatGPT plan usage is currently unavailable. Select your account name in Settings to check usage and try again.",
   "ChatGPTプランの使用が選択したアカウント・ワークスペースまたはポリシーで制限されています。利用条件をアカウント・ワークスペースの管理者に確認してください。":
     "ChatGPT plan usage is restricted by the selected account, workspace, or policy. Check usage conditions with your account or workspace administrator.",
   "ChatGPTプランの接続経路が利用を許可されていません。アプリの更新・対応状況を確認してください。":
