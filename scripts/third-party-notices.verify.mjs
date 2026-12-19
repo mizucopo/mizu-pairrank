@@ -199,7 +199,10 @@ test("Windows, Linux and macOS ship both OFLs and the complete NOTICE", (t) => {
     const workflow = readFileSync(resolve(repository, ".github/workflows", name), "utf8");
     assert.match(workflow, /tauri-licenses\.py stage \$staging/);
     assert.match(workflow, /tauri-licenses\.py verify \$destination/);
-    assert.match(workflow, /tauri-licenses\.py appimage "\$PACKAGE"/);
+    assert.match(
+      workflow,
+      /unzip -q "\$ZIP_PATH" -d "\$destination"[\s\S]*?tauri-licenses\.py appimage "\$\{applications\[0\]\}"/,
+    );
     assert.match(workflow, /tauri-licenses\.py verify ".*Contents\/Resources\/licenses"/);
   }
 

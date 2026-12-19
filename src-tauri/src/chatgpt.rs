@@ -54,6 +54,7 @@ pub(crate) struct ChatGptProfile {
     pub sharing: bool,
 }
 
+#[cfg(test)]
 pub(crate) fn read_status(credentials: &dyn CredentialStore) -> Result<ChatGptStatus, String> {
     let _process = credentials.lock_session()?;
     read_status_locked(credentials)
@@ -294,7 +295,7 @@ struct SessionGuard {
 
 pub(crate) struct ExpectedSession {
     pub profile_id: String,
-    pub verification: String,
+    pub verification: Option<String>,
 }
 
 #[derive(Clone)]
@@ -556,6 +557,7 @@ impl ChatGptClient {
         Ok(())
     }
 
+    #[cfg(test)]
     pub(crate) async fn access_token(&self) -> Result<String, String> {
         self.access_token_for(None).await
     }
@@ -589,7 +591,9 @@ impl ChatGptClient {
             let (guard, ()) = serialized_blocking(guard, move || {
                 let kind =
                     CredentialKind::SearchVerification(crate::images::SearchProvider::Openai);
-                if credentials.get(kind)?.as_ref() != Some(&expected.verification) {
+                if let Some(marker) = expected.verification
+                    && credentials.get(kind)?.as_ref() != Some(&marker)
+                {
                     return Err(crate::images::CONNECTION_CHANGED.to_owned());
                 }
                 Ok(())

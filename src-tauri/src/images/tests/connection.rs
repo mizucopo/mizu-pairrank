@@ -1,8 +1,8 @@
 use super::*;
-use SearchProvider::{Brave, Ollama, Openai};
+use SearchProvider::{Brave, Openai};
 
 async fn verified(images: &ImageService) -> Vec<SearchProvider> {
-    images.settings().await.unwrap().verified_providers
+    images.settings(false).await.unwrap().verified_providers
 }
 
 const EMPTY: &[u8] = br#"{"results":[]}"#;
@@ -27,7 +27,7 @@ async fn only_tested_credentials_allow_both_search_paths_and_survive_restart() {
             images
         };
         let images = start();
-        for provider in [Brave, Ollama] {
+        for provider in [Brave, Openai] {
             images
                 .set_api_key(provider, "private-fixture".into())
                 .await
@@ -44,19 +44,24 @@ async fn only_tested_credentials_allow_both_search_paths_and_survive_restart() {
         assert!(transport.fetches.lock().unwrap().is_empty());
         drop(images);
         let images = start();
-        let settings = images.settings().await.unwrap();
-        assert!(settings.brave_configured && settings.ollama_configured);
+        let settings = images.settings(false).await.unwrap();
+        assert!(settings.brave_configured && settings.openai_configured);
         assert_eq!(settings.verified_providers, [Brave]);
         let json = serde_json::to_string(&settings).unwrap();
         assert!(!json.contains("private-fixture"));
         assert!(images.search(Brave, "item".into()).await.is_ok());
         assert!(images.auto_import(Brave, "item".into()).await.is_ok());
-        assert!(images.search(Ollama, "item".into()).await.is_err());
-        assert!(images.auto_import(Ollama, "item".into()).await.is_err());
-        images.test_connection(Ollama, None).await.unwrap();
+        assert!(images.search(Openai, "item".into()).await.is_err());
+        assert!(images.auto_import(Openai, "item".into()).await.is_err());
+        assert!(
+            images
+                .test_connection(Openai, expected(None))
+                .await
+                .is_err()
+        );
         images.set_api_key(Brave, "changed".into()).await.unwrap();
-        assert_eq!(verified(&images).await, [Ollama]);
-        images.set_api_key(Ollama, "".into()).await.unwrap();
+        assert!(verified(&images).await.is_empty());
+        images.set_api_key(Openai, "".into()).await.unwrap();
         images.set_api_key(Brave, "".into()).await.unwrap();
         assert!(verified(&images).await.is_empty());
         assert_eq!(
@@ -123,23 +128,22 @@ async fn failed_recheck_is_private_and_does_not_affect_the_other_service() {
         Ok(br#"{"error":"private-test-key"}"#.to_vec()),
     ] {
         let (_dir, images, transport) = service(response, vec![]);
-        for provider in [Brave, Ollama] {
-            verified_test_key(&images, provider).await;
-        }
-        let error = images.test_connection(Ollama, None).await.unwrap_err();
+        verified_test_key(&images, Brave).await;
+        verified_openai(&images).await;
+        let error = images.test_connection(Brave, None).await.unwrap_err();
         assert!(!error.contains("private-test-key"));
-        assert_eq!(verified(&images).await, [Brave]);
+        assert_eq!(verified(&images).await, [Openai]);
         assert!(
             images
                 .credentials
-                .get(CredentialKind::SearchVerification(Ollama))
+                .get(CredentialKind::SearchVerification(Brave))
                 .unwrap()
                 .is_none()
         );
-        assert!(images.auto_import(Ollama, "item".into()).await.is_err());
+        assert!(images.auto_import(Brave, "item".into()).await.is_err());
         assert_eq!(
             *transport.searches.lock().unwrap(),
-            [(Ollama, "猫".to_owned())]
+            [(Brave, "猫".to_owned())]
         );
     }
 }
@@ -153,13 +157,13 @@ async fn auth_rejection_revokes_only_the_tested_connection() {
         let error = check_search_status(status).unwrap_err();
         let (_dir, images, _) = service(Err(error), vec![]);
         verified_test_key(&images, Brave).await;
-        verified_test_key(&images, Ollama).await;
+        verified_openai(&images).await;
         let failure = images.search(Brave, "item".into()).await.unwrap_err();
         let response = serde_json::to_value(crate::SearchCommandError::from(failure)).unwrap();
         assert_eq!(response["connectionInvalid"], rejected);
         let remaining = verified(&images).await;
         assert_eq!(remaining.contains(&Brave), !rejected);
-        assert!(remaining.contains(&Ollama));
+        assert!(remaining.contains(&Openai));
     }
 }
 
@@ -197,15 +201,59 @@ fn expected(profile: Option<&str>) -> Option<ExpectedOpenAi> {
     })
 }
 
+async fn refresh(
+    images: &ImageService,
+    mode: OpenAiAuthMode,
+    profile: Option<&str>,
+    models: &[&str],
+) {
+    let ids: Vec<String> = models.iter().copied().map(str::to_owned).collect();
+    let returned = images
+        .openai_models_with(
+            mode,
+            profile.map(str::to_owned),
+            None,
+            async |_, settings, identity| {
+                assert_eq!(settings.auth_mode, mode);
+                if let Some(id) = profile {
+                    assert_eq!(identity, id);
+                }
+                Ok(ids.clone())
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(returned, ids);
+}
+
+async fn select(images: &ImageService, model: &str) {
+    let settings = images.settings(true).await.unwrap();
+    images
+        .save_openai_settings(
+            Some(model.to_owned()),
+            settings.openai_auth_mode,
+            settings.openai_catalog_id,
+        )
+        .await
+        .unwrap();
+}
+
+async fn verified_openai(images: &ImageService) {
+    images.set_api_key(Openai, "fixture".into()).await.unwrap();
+    refresh(images, OpenAiAuthMode::Api, None, &["chosen"]).await;
+    select(images, "chosen").await;
+    let store = images.credentials.as_ref();
+    let (probe, _) = Probe::begin(store, Openai, expected(None)).unwrap();
+    probe.finish(store, Ok(())).unwrap();
+}
+
 #[tokio::test]
-async fn optional_catalog_revokes_only_the_rejected_openai_verification() {
+async fn catalog_refresh_revokes_only_the_rejected_openai_verification() {
     let (_dir, images, _) = service(Ok(EMPTY.to_vec()), vec![]);
     verified_test_key(&images, Brave).await;
     images.set_api_key(Openai, "fixture".into()).await.unwrap();
-    images
-        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Api))
-        .await
-        .unwrap();
+    refresh(&images, OpenAiAuthMode::Api, None, &["chosen", "different"]).await;
+    select(&images, "chosen").await;
     let store = images.credentials.as_ref();
     let verify = || {
         let (probe, _) = Probe::begin(store, Openai, expected(None)).unwrap();
@@ -219,7 +267,9 @@ async fn optional_catalog_revokes_only_the_rejected_openai_verification() {
         "ChatGPTプランの利用が権限・ポリシーまたは提供地域の制限で許可されませんでした。選択したアカウント・ワークスペースとアプリの利用許可を確認してください。 (HTTP 403)",
     ] {
         let result = images
-            .openai_models_with(async |_| Err(error.to_owned()))
+            .openai_models_with(OpenAiAuthMode::Api, None, None, async |_, _, _| {
+                Err(error.to_owned())
+            })
             .await;
         assert_eq!(result.unwrap_err(), error);
         assert_eq!(verified(&images).await, [Brave, Openai]);
@@ -227,7 +277,7 @@ async fn optional_catalog_revokes_only_the_rejected_openai_verification() {
     let denied =
         "OpenAIのAPIキーを認証できませんでした。APIキーを確認して保存し直してください。 (HTTP 401)";
     let late = images
-        .openai_models_with(async |_| {
+        .openai_models_with(OpenAiAuthMode::Api, None, None, async |_, _, _| {
             verify();
             Err(denied.to_owned())
         })
@@ -235,11 +285,13 @@ async fn optional_catalog_revokes_only_the_rejected_openai_verification() {
     assert_eq!(late.unwrap_err(), denied);
     assert_eq!(verified(&images).await, [Brave, Openai]);
     let current = images
-        .openai_models_with(async |_| Err(denied.to_owned()))
+        .openai_models_with(OpenAiAuthMode::Api, None, None, async |_, _, _| {
+            Err(denied.to_owned())
+        })
         .await;
     assert_eq!(current.unwrap_err(), denied);
     assert_eq!(verified(&images).await, [Brave]);
-    assert!(images.settings().await.unwrap().openai_configured);
+    assert!(images.settings(false).await.unwrap().openai_configured);
     assert!(
         store
             .get(CredentialKind::SearchVerification(Openai))
@@ -285,10 +337,8 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
         .set_api_key(Openai, "api-fixture".into())
         .await
         .unwrap();
-    images
-        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Api))
-        .await
-        .unwrap();
+    refresh(&images, OpenAiAuthMode::Api, None, &["chosen", "different"]).await;
+    select(&images, "chosen").await;
     assert!(images.test_connection(Openai, None).await.is_err());
     assert!(
         images
@@ -301,10 +351,7 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
         .await
         .unwrap();
     assert_eq!(verified(&images).await, [Openai]);
-    images
-        .save_openai_settings(Some("different".into()), Some(OpenAiAuthMode::Api))
-        .await
-        .unwrap();
+    select(&images, "different").await;
     assert!(
         images
             .test_connection(Openai, expected(None))
@@ -312,17 +359,14 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
             .is_err()
     );
     assert!(verified(&images).await.is_empty());
-    images
-        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Api))
-        .await
-        .unwrap();
+    select(&images, "chosen").await;
     assert!(verified(&images).await.is_empty());
     images
         .test_connection(Openai, expected(None))
         .await
         .unwrap();
     images
-        .save_openai_settings(Some("chosen".into()), Some(OpenAiAuthMode::Chatgpt))
+        .save_openai_settings(None, OpenAiAuthMode::Chatgpt, None)
         .await
         .unwrap();
     assert!(
@@ -348,6 +392,16 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
     assert!(verified(&images).await.is_empty());
     assert!(
         images
+            .settings(true)
+            .await
+            .unwrap()
+            .openai_models
+            .is_empty()
+    );
+    refresh(&images, OpenAiAuthMode::Chatgpt, Some(FIRST), &["chosen"]).await;
+    select(&images, "chosen").await;
+    assert!(
+        images
             .test_connection(Openai, expected(Some(SECOND)))
             .await
             .is_err()
@@ -362,7 +416,21 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
         .select_profile(SECOND.into())
         .await
         .unwrap();
+    let second = images.settings(true).await.unwrap();
+    assert!(second.openai_models.is_empty());
+    assert!(second.openai_model.is_empty());
+    refresh(
+        &images,
+        OpenAiAuthMode::Chatgpt,
+        Some(SECOND),
+        &["second-only"],
+    )
+    .await;
+    select(&images, "second-only").await;
     images.chatgpt().select_profile(FIRST.into()).await.unwrap();
+    let restored = images.settings(true).await.unwrap();
+    assert_eq!(restored.openai_model, "chosen");
+    assert_eq!(restored.openai_models, ["chosen"]);
     assert!(verified(&images).await.is_empty());
     images
         .test_connection(Openai, expected(Some(FIRST)))
@@ -374,27 +442,170 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
 }
 
 #[tokio::test]
-async fn a_partial_openai_edit_keeps_the_other_stored_field() {
+async fn catalogs_restore_per_key_across_restarts_and_expire_missing_selections() {
+    for windows in [false, true] {
+        let store = crate::CredentialHarness::new(windows);
+        let directory = tempfile::tempdir().unwrap();
+        let start = || {
+            let data = crate::storage::PreparedAppData::open(directory.path().to_owned()).unwrap();
+            ImageService::open_with_credentials(
+                Arc::new(data),
+                None,
+                Arc::new(store.reopen()),
+                |_| {},
+            )
+            .unwrap()
+        };
+        let images = start();
+        images
+            .set_api_key(Openai, "first-secret".into())
+            .await
+            .unwrap();
+        images
+            .credentials
+            .set(
+                CredentialKind::OpenAiSettings,
+                r#"{"model":"previous","auth_mode":"api"}"#,
+            )
+            .unwrap();
+        let initial = images.settings(true).await.unwrap();
+        assert!(initial.openai_models.is_empty() && initial.openai_model.is_empty());
+        assert!(
+            images
+                .save_openai_settings(Some("previous".into()), OpenAiAuthMode::Api, None)
+                .await
+                .is_err()
+        );
+        let ids: Vec<_> = (0..500).map(|n| format!("model-{n}")).collect();
+        refresh(
+            &images,
+            OpenAiAuthMode::Api,
+            None,
+            &ids.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+        .await;
+        let first = images.settings(true).await.unwrap();
+        assert!(first.openai_model.is_empty());
+        assert!(
+            images
+                .save_openai_settings(
+                    Some("unlisted".into()),
+                    OpenAiAuthMode::Api,
+                    first.openai_catalog_id.clone()
+                )
+                .await
+                .is_err()
+        );
+        select(&images, "model-23").await;
+        drop(images);
+        let images = start();
+        let restored = images.settings(true).await.unwrap();
+        assert_eq!(restored.openai_models, ids);
+        assert_eq!(restored.openai_model, "model-23");
+        assert!(
+            !serde_json::to_string(&restored)
+                .unwrap()
+                .contains("first-secret")
+        );
+        images
+            .set_api_key(Openai, "second-secret".into())
+            .await
+            .unwrap();
+        let second = images.settings(true).await.unwrap();
+        assert!(second.openai_model.is_empty() && second.openai_models.is_empty());
+        refresh(&images, OpenAiAuthMode::Api, None, &["model-23", "other"]).await;
+        assert!(
+            images
+                .save_openai_settings(
+                    Some("model-23".into()),
+                    OpenAiAuthMode::Api,
+                    first.openai_catalog_id
+                )
+                .await
+                .is_err()
+        );
+        select(&images, "other").await;
+        images
+            .set_api_key(Openai, "first-secret".into())
+            .await
+            .unwrap();
+        let first = images.settings(true).await.unwrap();
+        assert_eq!(first.openai_model, "model-23");
+        assert_eq!(first.openai_models, ids);
+        images
+            .save_openai_settings(None, OpenAiAuthMode::Chatgpt, None)
+            .await
+            .unwrap();
+        let disconnected = images.settings(true).await.unwrap();
+        assert!(disconnected.openai_models.is_empty() && disconnected.openai_model.is_empty());
+        assert!(
+            images
+                .openai_models_with(OpenAiAuthMode::Chatgpt, None, None, async |_, _, _| panic!(
+                    "no account"
+                ))
+                .await
+                .is_err()
+        );
+        images
+            .save_openai_settings(None, OpenAiAuthMode::Api, None)
+            .await
+            .unwrap();
+        assert_eq!(
+            images.settings(true).await.unwrap().openai_model,
+            "model-23"
+        );
+        refresh(&images, OpenAiAuthMode::Api, None, &["model-23", "next"]).await;
+        assert_eq!(
+            images.settings(true).await.unwrap().openai_model,
+            "model-23"
+        );
+        let failed = images
+            .openai_models_with(OpenAiAuthMode::Api, None, None, async |_, _, _| {
+                Err("temporary".into())
+            })
+            .await;
+        assert!(failed.is_err());
+        let unchanged = images.settings(true).await.unwrap();
+        assert_eq!(unchanged.openai_model, "model-23");
+        assert_eq!(unchanged.openai_models, ["model-23", "next"]);
+        refresh(&images, OpenAiAuthMode::Api, None, &["next"]).await;
+        drop(images);
+        let removed = start().settings(true).await.unwrap();
+        assert!(removed.openai_model.is_empty());
+        assert_eq!(removed.openai_models, ["next"]);
+    }
+}
+
+#[tokio::test]
+async fn late_catalog_response_cannot_cross_accounts_or_restore_old_verification() {
     let (_dir, images, _) = service(Ok(EMPTY.to_vec()), vec![]);
-    images
-        .save_openai_settings(Some("old".into()), Some(OpenAiAuthMode::Chatgpt))
-        .await
-        .unwrap();
-    assert_eq!(
+    verified_openai(&images).await;
+    let result = images
+        .openai_models_with(OpenAiAuthMode::Api, None, None, async |_, _, key| {
+            assert_eq!(key, "fixture");
+            images.set_api_key(Openai, "other".into()).await.unwrap();
+            Ok(vec!["late".into()])
+        })
+        .await;
+    assert_eq!(result.unwrap_err(), CONNECTION_CHANGED);
+    assert!(
         images
-            .save_openai_settings(Some("new".into()), None)
+            .settings(true)
             .await
-            .unwrap(),
-        ("new".to_owned(), OpenAiAuthMode::Chatgpt)
+            .unwrap()
+            .openai_models
+            .is_empty()
     );
-    assert_eq!(
+    images.set_api_key(Openai, "fixture".into()).await.unwrap();
+    assert_eq!(images.settings(true).await.unwrap().openai_model, "chosen");
+    assert!(verified(&images).await.is_empty());
+    verified_openai(&images).await;
+    refresh(&images, OpenAiAuthMode::Api, None, &["different"]).await;
+    assert!(verified(&images).await.is_empty());
+    assert!(
         images
-            .save_openai_settings(None, Some(OpenAiAuthMode::Api))
+            .test_connection(Openai, expected(None))
             .await
-            .unwrap(),
-        ("new".to_owned(), OpenAiAuthMode::Api)
+            .is_err()
     );
-    let current = images.settings().await.unwrap();
-    assert_eq!(current.openai_model, "new");
-    assert_eq!(current.openai_auth_mode, OpenAiAuthMode::Api);
 }

@@ -1,7 +1,8 @@
 // Documentation-only fixture: render the production UI without touching storage or credentials.
 import type { AppState, View } from "../../src/lib/controller.js";
 import type { ListState } from "../../src/lib/types.js";
-import { renderApp } from "../../src/lib/view.js";
+import { mountGui } from "../../src/lib/tauri-gui.js";
+import { mountHints, renderApp } from "../../src/lib/view.js";
 
 const names = [
   "いちごタルト",
@@ -76,6 +77,7 @@ const state: AppState = {
   comparisonPaused: false,
   canUndoAnswer: false,
   view,
+  settingsReturnView: view,
   selectedTagIds: [],
   itemNameQuery: "",
   itemsMissingImagesOnly: false,
@@ -110,7 +112,6 @@ const state: AppState = {
     items: "",
     query: "",
     braveKey: "",
-    ollamaKey: "",
     openaiKey: "",
     openaiModel: "",
   },
@@ -118,3 +119,10 @@ const state: AppState = {
 const root = document.querySelector<HTMLElement>("#app");
 if (!root) throw new Error("Screenshot root not found");
 root.innerHTML = renderApp(state, (path) => path);
+mountHints(root);
+mountGui({
+  main: root,
+  header: root.querySelector("header")!,
+  settings: document.createElement("div"),
+  version: "",
+});

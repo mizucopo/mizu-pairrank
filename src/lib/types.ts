@@ -1,5 +1,5 @@
 export type Preference = "a_strong" | "a_weak" | "equal" | "b_weak" | "b_strong";
-export type SearchProvider = "brave" | "ollama" | "openai";
+export type SearchProvider = "brave" | "openai";
 export type OpenAiAuthMode = "api" | "chatgpt";
 export type AutoRegisterOutcome = "registered" | "skipped" | "unavailable";
 export type ReportView = "ranking" | "tier";
@@ -59,16 +59,17 @@ export class SearchConnectionError extends Error {}
 export type SearchSettings = {
   verifiedProviders: SearchProvider[];
   braveConfigured: boolean;
-  ollamaConfigured: boolean;
   openaiConfigured: boolean;
   openaiModel: string;
+  openaiModels: string[];
+  openaiCatalogId: string | null;
   openaiAuthMode: OpenAiAuthMode;
   chatgptConnected: boolean;
   chatgptSharing: boolean;
   chatgptAccount: string | null;
   chatgptProfiles: ChatGptProfile[];
   chatgptActiveProfile: string | null;
-  defaultProvider: SearchProvider;
+  defaultProvider: SearchProvider | null;
   errors?: Partial<Record<SearchProvider, string>>;
 };
 export type AppApi = {
@@ -107,7 +108,7 @@ export type AppApi = {
   ) => Promise<PairProposal | null>;
   answer: (pair: PairProposal, preference: Preference) => Promise<ListState>;
   undoAnswer: (listId: number, expectedRevision: number) => Promise<ListState>;
-  searchSettings: () => Promise<SearchSettings>;
+  searchSettings: (openaiOnly?: boolean) => Promise<SearchSettings>;
   testSearchConnection: (
     provider: SearchProvider,
     expectedOpenai: { model: string; authMode: OpenAiAuthMode; profileId: string | null } | null,
@@ -115,9 +116,14 @@ export type AppApi = {
   setApiKey: (provider: SearchProvider, key: string) => Promise<void>;
   saveOpenAiSettings: (
     model: string | null,
-    authMode: OpenAiAuthMode | null,
+    authMode: OpenAiAuthMode,
+    catalogId: string | null,
   ) => Promise<[string, OpenAiAuthMode]>;
-  openAiModels: () => Promise<string[]>;
+  openAiModels: (
+    authMode: OpenAiAuthMode,
+    profileId: string | null,
+    catalogId: string | null,
+  ) => Promise<string[]>;
   connectChatGpt: (newAccount: boolean) => Promise<void>;
   selectChatGptProfile: (profileId: string) => Promise<void>;
   disconnectChatGpt: () => Promise<void>;

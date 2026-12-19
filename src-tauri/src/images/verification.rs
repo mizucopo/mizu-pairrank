@@ -30,6 +30,7 @@ pub(crate) fn is_connection_error(message: &str) -> bool {
         message,
         CONNECTION_CHANGED
             | UNVERIFIED
+            | super::catalog::SELECT_MODEL
             | "選択した検索サービスのAPIキーを設定してください。"
             | "先にChatGPTに接続してください。"
             | "OSの資格情報ストアから資格情報を取得できませんでした。"
@@ -61,7 +62,7 @@ pub(super) struct Connection {
 impl Connection {
     // The caller holds the provider lock, which for OpenAI is the session lock.
     fn read(store: &dyn CredentialStore, provider: SearchProvider) -> Result<Self, String> {
-        let openai = (provider == SearchProvider::Openai)
+        let mut openai = (provider == SearchProvider::Openai)
             .then(|| crate::openai::read_settings(store))
             .transpose()?;
         let identity = if uses_plan(openai.as_ref()) {
@@ -77,6 +78,12 @@ impl Connection {
                     .map(|key| key.filter(|k| !k.trim().is_empty())),
             )?
         };
+        if let Some(settings) = &mut openai {
+            settings.model = super::catalog::read(store, settings.auth_mode, &identity)?
+                .map(|entry| entry.selected)
+                .filter(|model| !model.is_empty())
+                .ok_or_else(|| super::catalog::SELECT_MODEL.to_owned())?;
+        }
         Ok(Self {
             provider,
             openai,
@@ -260,7 +267,7 @@ pub(super) fn probe_error(error: String) -> String {
         "検索サービスの応答形式が正しくありません。",
         "検索サービスの応答を読み取れませんでした。",
         "OpenAIのリクエスト上限に達しました。時間をおいて再試行してください。",
-        "ChatGPTプランの利用上限に達しました。「利用状況を管理」で確認してください。",
+        "ChatGPTプランの利用上限に達しました。設定のアカウント名から利用状況を確認してください。",
     ]
     .into_iter()
     .chain(AUTH_REJECTIONS.iter().copied())

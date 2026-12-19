@@ -73,12 +73,12 @@ const templates: readonly [RegExp, string][] = [
   ],
 ];
 
-/** Only show known updater messages, never raw plugin diagnostics. */
+/** Only show known messages, never raw download diagnostics. */
 export function localizeUpdateError(error: unknown): string {
   return localizeBackendError(
     typeof error === "string" && Object.hasOwn(backendEn, error)
       ? error
-      : "アップデートを適用できませんでした。",
+      : "ZIP をダウンロードできませんでした。",
   );
 }
 

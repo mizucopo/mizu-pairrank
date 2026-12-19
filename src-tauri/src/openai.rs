@@ -4,7 +4,9 @@
 
 use crate::chatgpt::ChatGptClient;
 use crate::credentials::{CredentialKind, CredentialStore};
-use crate::images::{CandidateSeed, SearchProvider, validate_public_url};
+#[cfg(test)]
+use crate::images::SearchProvider;
+use crate::images::{CandidateSeed, validate_public_url};
 use reqwest::{Client, Request, Response, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,23 +35,14 @@ pub(crate) enum OpenAiAuthMode {
     Chatgpt,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct OpenAiSettings {
     pub(crate) model: String,
     pub(crate) auth_mode: OpenAiAuthMode,
 }
 
-impl Default for OpenAiSettings {
-    fn default() -> Self {
-        Self {
-            model: "gpt-6-luna".to_owned(),
-            auth_mode: OpenAiAuthMode::Api,
-        }
-    }
-}
-
-fn validate_model(model: &str) -> Result<(), String> {
+pub(crate) fn validate_model(model: &str) -> Result<(), String> {
     if model.is_empty()
         || model.len() > 128
         || model.chars().any(|c| c.is_whitespace() || c.is_control())
@@ -76,11 +69,28 @@ pub(crate) fn read_settings(credentials: &dyn CredentialStore) -> Result<OpenAiS
         "保存されたOpenAI設定を読み取れませんでした。設定を確認して保存し直してください。"
             .to_owned()
     })?;
-    validate_model(&settings.model)?;
+    if !settings.model.is_empty() {
+        validate_model(&settings.model)?;
+    }
     Ok(settings)
 }
 
-pub(crate) fn write_settings(
+/// Existing records may contain a legacy manual model. Only the billing
+/// method is retained; the selected model lives with its authenticated catalog.
+pub(crate) fn write_auth_mode(
+    credentials: &dyn CredentialStore,
+    auth_mode: OpenAiAuthMode,
+) -> Result<(), String> {
+    let record = serde_json::to_string(&OpenAiSettings {
+        model: String::new(),
+        auth_mode,
+    })
+    .map_err(|_| "OpenAI設定を保存できませんでした。".to_owned())?;
+    credentials.set(CredentialKind::OpenAiSettings, &record)
+}
+
+#[cfg(test)]
+fn write_legacy_fixture(
     credentials: &dyn CredentialStore,
     model: String,
     auth_mode: OpenAiAuthMode,
@@ -208,6 +218,7 @@ impl OpenAiClient {
         }
     }
 
+    #[cfg(test)]
     async fn settings(&self) -> Result<OpenAiSettings, String> {
         let credentials = self.credentials.clone();
         let capacity = self.capacity.clone();
@@ -220,6 +231,7 @@ impl OpenAiClient {
         .map_err(|_| "OpenAI設定を取得できませんでした。".to_owned())?
     }
 
+    #[cfg(test)]
     async fn authorization(&self, mode: OpenAiAuthMode) -> Result<String, String> {
         match mode {
             OpenAiAuthMode::Api => {
@@ -281,10 +293,26 @@ impl OpenAiClient {
         image_results(&completed, &settings.model)
     }
 
-    /// Optional catalog assistance. Saving and searching never depend on this list.
-    pub(crate) async fn models(&self) -> Result<Vec<String>, String> {
-        let settings = self.settings().await?;
-        let secret = self.authorization(settings.auth_mode).await?;
+    pub(crate) async fn models_for(
+        &self,
+        settings: OpenAiSettings,
+        identity: String,
+    ) -> Result<Vec<String>, String> {
+        let secret = match settings.auth_mode {
+            OpenAiAuthMode::Api => identity,
+            OpenAiAuthMode::Chatgpt => {
+                let mut client = ChatGptClient::new(self.credentials.clone());
+                if let Some(capacity) = self.capacity.clone() {
+                    client = client.with_capacity(capacity);
+                }
+                client
+                    .access_token_for(Some(crate::chatgpt::ExpectedSession {
+                        profile_id: identity,
+                        verification: None,
+                    }))
+                    .await?
+            }
+        };
         let request = Client::new()
             .get(MODELS_URL)
             .bearer_auth(&secret)
@@ -391,9 +419,9 @@ impl ErrorContext<'_> {
             .and_then(Value::as_str);
         let message = match code {
             Some("subscription_sharing_usage_limit_exceeded") if self.settings.auth_mode == OpenAiAuthMode::Chatgpt =>
-                "ChatGPTプランの利用上限に達しました。「利用状況を管理」で確認してください。".to_owned(),
+                "ChatGPTプランの利用上限に達しました。設定のアカウント名から利用状況を確認してください。".to_owned(),
             Some("subscription_sharing_usage_unavailable") if self.settings.auth_mode == OpenAiAuthMode::Chatgpt =>
-                "ChatGPTプランの使用を現在利用できません。「利用状況を管理」で確認して再試行してください。".to_owned(),
+                "ChatGPTプランの使用を現在利用できません。設定のアカウント名から利用状況を確認して再試行してください。".to_owned(),
             Some("subscription_sharing_user_not_eligible") if self.settings.auth_mode == OpenAiAuthMode::Chatgpt =>
                 "ChatGPTプランの使用が選択したアカウント・ワークスペースまたはポリシーで制限されています。利用条件をアカウント・ワークスペースの管理者に確認してください。".to_owned(),
             Some("subscription_sharing_route_not_supported") if self.settings.auth_mode == OpenAiAuthMode::Chatgpt =>
@@ -406,6 +434,8 @@ impl ErrorContext<'_> {
             },
             _ if self.status == StatusCode::TOO_MANY_REQUESTS || code == Some("rate_limit_exceeded") =>
                 "OpenAIのリクエスト上限に達しました。時間をおいて再試行してください。".to_owned(),
+            _ if self.settings.model.is_empty() && matches!(self.status, StatusCode::NOT_FOUND | StatusCode::FORBIDDEN) && self.settings.auth_mode == OpenAiAuthMode::Api =>
+                "OpenAIのモデル一覧を読み取れませんでした。".to_owned(),
             _ if (self.settings.auth_mode == OpenAiAuthMode::Api && self.status == StatusCode::FORBIDDEN) || self.status == StatusCode::NOT_FOUND || model_failure(error, code, param) =>
                 format!("OpenAIのモデル「{}」{MODEL_UNAVAILABLE}", self.settings.model),
             _ if self.settings.auth_mode == OpenAiAuthMode::Chatgpt && self.status == StatusCode::FORBIDDEN =>
@@ -713,7 +743,7 @@ pub(crate) fn image_results(response: &Value, model: &str) -> Result<Vec<Candida
             candidates.push(CandidateSeed {
                 title,
                 source_url: source_url.to_owned(),
-                image_url: Some(image_url.to_owned()),
+                image_url: image_url.to_owned(),
                 thumbnail_url,
             });
         }
@@ -825,12 +855,7 @@ mod tests {
 
     fn credentials(mode: OpenAiAuthMode) -> Arc<MemoryCredentials> {
         let credentials = Arc::new(MemoryCredentials::default());
-        write_settings(
-            credentials.as_ref(),
-            "future-unlisted-model".to_owned(),
-            mode,
-        )
-        .unwrap();
+        write_legacy_fixture(credentials.as_ref(), "future-model".to_owned(), mode).unwrap();
         credentials
             .set(CredentialKind::ApiKey(SearchProvider::Openai), API_SECRET)
             .unwrap();
@@ -905,7 +930,7 @@ mod tests {
             OpenAiSettings::default()
         );
         assert!(credentials.writes.lock().unwrap().is_empty());
-        write_settings(
+        write_legacy_fixture(
             &credentials,
             "unlisted-model:next".to_owned(),
             OpenAiAuthMode::Chatgpt,
@@ -976,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    fn model_validation_accepts_unlisted_ids_but_rejects_invalid_input_before_write() {
+    fn model_validation_rejects_malformed_legacy_ids_before_write() {
         let credentials = MemoryCredentials::default();
         for invalid in [
             "",
@@ -986,10 +1011,13 @@ mod tests {
             "\0model",
             &"x".repeat(129),
         ] {
-            assert!(write_settings(&credentials, invalid.to_owned(), OpenAiAuthMode::Api).is_err());
+            assert!(
+                write_legacy_fixture(&credentials, invalid.to_owned(), OpenAiAuthMode::Api)
+                    .is_err()
+            );
         }
         assert!(credentials.writes.lock().unwrap().is_empty());
-        write_settings(&credentials, "x".repeat(128), OpenAiAuthMode::Api).unwrap();
+        write_legacy_fixture(&credentials, "x".repeat(128), OpenAiAuthMode::Api).unwrap();
         assert_eq!(read_settings(&credentials).unwrap().model.len(), 128);
     }
 
@@ -1006,11 +1034,11 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn manual_models_use_server_reasoning_defaults_without_capability_assumptions() {
+    async fn selected_models_use_server_reasoning_defaults_without_capability_assumptions() {
         for mode in [OpenAiAuthMode::Api, OpenAiAuthMode::Chatgpt] {
-            for model in ["gpt-4.1", "gpt-6-luna", "future-unlisted-model"] {
+            for model in ["gpt-4.1", "gpt-6-luna", "future-model"] {
                 let credentials = credentials(mode);
-                write_settings(credentials.as_ref(), model.to_owned(), mode).unwrap();
+                write_legacy_fixture(credentials.as_ref(), model.to_owned(), mode).unwrap();
                 let (client, transport) = client(credentials, vec![success()]);
                 assert_eq!(client.search("cats").await.unwrap().len(), 1);
                 let requests = transport.requests.lock().unwrap();
@@ -1104,7 +1132,7 @@ mod tests {
                     )],
                 );
                 let failure = client.search("cats").await.err().unwrap();
-                assert!(failure.contains("future-unlisted-model"), "{failure}");
+                assert!(failure.contains("future-model"), "{failure}");
                 assert!(crate::images::is_connection_error(&failure));
                 assert!(failure.contains("別のモデル"));
             }
@@ -1115,12 +1143,12 @@ mod tests {
         );
         let failure = client.search("cats").await.err().unwrap();
         assert!(crate::images::is_connection_error(&failure));
-        assert!(failure.contains("future-unlisted-model"));
+        assert!(failure.contains("future-model"));
         assert!(failure.contains("別のモデル"));
     }
 
     #[tokio::test]
-    async fn both_auth_modes_send_the_saved_unlisted_model_and_required_image_search_body() {
+    async fn both_auth_modes_send_the_selected_model_and_required_image_search_body() {
         for (mode, secret, unused_kind) in [
             (
                 OpenAiAuthMode::Api,
@@ -1149,7 +1177,7 @@ mod tests {
             assert_eq!(
                 request.body,
                 json!({
-                    "model": "future-unlisted-model", "tool_choice": "required",
+                    "model": "future-model", "tool_choice": "required",
                     "tools": [{"type": "web_search", "search_content_types": ["image", "text"], "image_settings": {"max_results": 30, "caption": true}}],
                     "include": ["web_search_call.results"], "input": [{"role": "user", "content": "cats at sunset"}],
                     "instructions": "Search web images matching query. Use web_search for image results.", "store": false, "stream": true
@@ -1185,7 +1213,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn optional_catalog_preserves_server_order_and_does_not_block_saved_model_search() {
+    async fn catalog_uses_requested_credentials_and_preserves_server_order() {
         for (mode, catalog, expected, secret) in [
             (
                 OpenAiAuthMode::Api,
@@ -1206,20 +1234,37 @@ mod tests {
             let credentials = credentials(mode);
             let (client, transport) = client(
                 credentials.clone(),
-                vec![response(200, catalog.to_string().into_bytes()), success()],
+                vec![response(200, catalog.to_string().into_bytes())],
             );
-            assert_eq!(client.models().await.unwrap(), expected);
-            assert_eq!(client.search("cats").await.unwrap().len(), 1);
+            let identity = match mode {
+                OpenAiAuthMode::Api => API_SECRET,
+                OpenAiAuthMode::Chatgpt => "f9aad168-6c4e-4d23-94e5-4bdfd7462d82",
+            };
+            if mode == OpenAiAuthMode::Chatgpt {
+                let settings = read_settings(credentials.as_ref()).unwrap();
+                assert_eq!(
+                    client
+                        .models_for(settings, "wrong-profile".into())
+                        .await
+                        .unwrap_err(),
+                    crate::images::CONNECTION_CHANGED
+                );
+                assert!(transport.requests.lock().unwrap().is_empty());
+            }
+            let settings = read_settings(credentials.as_ref()).unwrap();
+            assert_eq!(
+                client.models_for(settings, identity.into()).await.unwrap(),
+                expected
+            );
             let requests = transport.requests.lock().unwrap();
             assert_eq!(requests[0].method, reqwest::Method::GET);
             assert_eq!(requests[0].url, MODELS_URL);
             assert_eq!(requests[0].authorization, format!("Bearer {secret}"));
             assert!(requests[0].body.is_null());
             assert_eq!(requests[0].limit, MAX_MODELS_BYTES);
-            assert_eq!(requests[1].body["model"], "future-unlisted-model");
             assert_eq!(
                 read_settings(credentials.as_ref()).unwrap().model,
-                "future-unlisted-model"
+                "future-model"
             );
             assert!(credentials.writes.lock().unwrap().is_empty());
         }
@@ -1249,11 +1294,17 @@ mod tests {
                 success(),
             ],
         );
-        assert!(client.models().await.is_err());
+        assert!(
+            client
+                .models_for(OpenAiSettings::default(), API_SECRET.into())
+                .await
+                .unwrap_err()
+                .contains("モデル一覧")
+        );
         assert_eq!(client.search("cats").await.unwrap().len(), 1);
         assert_eq!(
             transport.requests.lock().unwrap()[1].body["model"],
-            "future-unlisted-model"
+            "future-model"
         );
         assert!(credentials.writes.lock().unwrap().is_empty());
     }
@@ -1264,24 +1315,14 @@ mod tests {
         for (status, code, param, expected) in [
             (401, "invalid_api_key", Value::Null, "APIキーを確認"),
             (403, "permission_denied", Value::Null, "アクセス権"),
-            (
-                404,
-                "model_not_found",
-                json!("model"),
-                "future-unlisted-model",
-            ),
+            (404, "model_not_found", json!("model"), "future-model"),
             (
                 400,
                 "invalid_request_error",
                 json!("tools[0].image_settings"),
                 "別のモデル",
             ),
-            (
-                400,
-                "unsupported_model",
-                Value::Null,
-                "future-unlisted-model",
-            ),
+            (400, "unsupported_model", Value::Null, "future-model"),
             (429, "rate_limit_exceeded", Value::Null, "時間をおいて"),
             (429, "rate_limit_exceeded", json!("model"), "時間をおいて"),
         ] {
@@ -1472,7 +1513,7 @@ mod tests {
                     client(credentials(OpenAiAuthMode::Chatgpt), vec![response]);
                 let failure = client.search("cats").await.err().unwrap();
                 assert!(failure.contains(expected), "{failure}");
-                assert!(failure.contains("利用状況を管理"));
+                assert!(failure.contains("設定のアカウント名から利用状況を確認"));
                 assert!(failure.contains(code));
                 assert!(!failure.contains(CHATGPT_SECRET));
                 assert!(!failure.contains("APIキー"));
@@ -1504,10 +1545,7 @@ mod tests {
         ]);
         let candidates = image_results(&output, "selected").unwrap();
         assert_eq!(candidates.len(), 1);
-        assert_eq!(
-            candidates[0].image_url.as_deref(),
-            Some("https://cdn.example.com/photo.png")
-        );
+        assert_eq!(candidates[0].image_url, "https://cdn.example.com/photo.png");
         assert_eq!(candidates[0].source_url, "https://example.com/page");
         assert!(candidates[0].thumbnail_url.is_none());
         let generated = json!({"output": [{"type": "image_generation_call", "result": "base64-image"}, {"type": "message", "content": [{"text": "https://cdn.example.com/photo.png"}]}]});
@@ -1632,7 +1670,13 @@ mod tests {
             credentials(OpenAiAuthMode::Api),
             vec![response(200, vec![b'x'; MAX_MODELS_BYTES + 1])],
         );
-        assert!(client.models().await.unwrap_err().contains("サイズ上限"));
+        assert!(
+            client
+                .models_for(OpenAiSettings::default(), API_SECRET.into())
+                .await
+                .unwrap_err()
+                .contains("サイズ上限")
+        );
         let mut decoder = SseDecoder::default();
         assert!(
             decoder

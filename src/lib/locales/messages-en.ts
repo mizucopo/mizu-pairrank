@@ -1,8 +1,7 @@
 export const messagesEn: Record<string, string> = {
-  "アップデート中…": "Updating…",
+  "ダウンロード中…": "Downloading…",
+  "ZIP を保存しました。{path}": "ZIP saved to {path}",
   "スキップするバージョンを保存できませんでした。": "Could not save the version to skip.",
-  "作業が終わってから、もう一度更新を選んでください。":
-    "Finish your work, then select Update and restart again.",
   "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。":
     "Could not save settings. Check your input and credential store.",
   保存済みの設定を読み込む: "Load saved settings",
@@ -32,7 +31,6 @@ export const messagesEn: Record<string, string> = {
     "Enter a search query of 1–400 characters and no more than 50 words.",
   "APIキーの形式が正しくありません。": "The API key format is invalid.",
   "APIキーを削除しました。": "API key removed.",
-  "OpenAIのモデルIDを入力してください。": "Enter an OpenAI model ID.",
   "ChatGPTの接続状態を更新しました。": "ChatGPT connection status updated.",
   "保存済みのChatGPTアカウントを選択しました。": "Saved ChatGPT account selected.",
   "資格情報を読み取れませんでした。": "Could not read credentials.",
@@ -54,8 +52,7 @@ export const messagesEn: Record<string, string> = {
   "インポート後のリスト一覧を更新できませんでした: {error}":
     "Could not refresh the lists after import: {error}",
   "{count}件の項目を追加しました。": "Added {count} items.",
-  "モデル一覧を取得できませんでした: {error} モデルIDは直接入力して保存できます。":
-    "Could not load models: {error} You can enter and save a model ID directly.",
+  "モデル一覧を取得できませんでした: {error}": "Could not load models: {error}",
   "接続状態を再確認できませんでした: {error}": "Could not recheck the connection: {error}",
   "画像の一括登録を停止しました。{done} / {total} 件を処理し、{registered} 件を登録、{skipped} 件を見送りました。":
     "Bulk image registration stopped. Processed {done} / {total} items; registered {registered}, skipped {skipped}.",

@@ -36,8 +36,9 @@ describe("OpenAI IPC transport", () => {
   it("sends model, mode and authentication actions without credential reads", async () => {
     const transport = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: transport } });
-    await api.saveOpenAiSettings("unlisted-model", "chatgpt");
-    await api.openAiModels();
+    await api.saveOpenAiSettings("chosen-model", "chatgpt", "list-id");
+    await api.openAiModels("chatgpt", "profile-a", "list-id");
+    await api.searchSettings(true);
     await api.connectChatGpt(false);
     await api.connectChatGpt(true);
     await api.selectChatGptProfile("profile-a");
@@ -45,15 +46,19 @@ describe("OpenAI IPC transport", () => {
     await api.openChatGptUsage();
     await api.setApiKey("openai", "test-key");
     await api.testSearchConnection("openai", {
-      model: "unlisted-model",
+      model: "chosen-model",
       authMode: "chatgpt",
       profileId: "profile-a",
     });
     await api.searchImages("openai", "りんご");
     await api.autoRegisterImage(1, 10, "openai");
     expect(transport.mock.calls.map(([command, payload]) => [command, payload])).toEqual([
-      ["save_openai_settings", { model: "unlisted-model", authMode: "chatgpt" }],
-      ["openai_models", {}],
+      [
+        "save_openai_settings",
+        { model: "chosen-model", authMode: "chatgpt", catalogId: "list-id" },
+      ],
+      ["openai_models", { authMode: "chatgpt", profileId: "profile-a", catalogId: "list-id" }],
+      ["search_settings", { openaiOnly: true }],
       ["connect_chatgpt", { newAccount: false }],
       ["connect_chatgpt", { newAccount: true }],
       ["select_chatgpt_profile", { profileId: "profile-a" }],
@@ -64,7 +69,7 @@ describe("OpenAI IPC transport", () => {
         "test_search_connection",
         {
           provider: "openai",
-          expectedOpenai: { model: "unlisted-model", authMode: "chatgpt", profileId: "profile-a" },
+          expectedOpenai: { model: "chosen-model", authMode: "chatgpt", profileId: "profile-a" },
         },
       ],
       ["search_images", { provider: "openai", query: "りんご" }],
@@ -81,6 +86,6 @@ it("distinguishes lost authorization from a transient search failure", async () 
     .mockRejectedValueOnce({ message: "unauthorized", connectionInvalid: true });
   vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: transport } });
   await expect(api.searchImages("brave", "query")).rejects.toBeInstanceOf(SearchConnectionError);
-  await expect(api.autoRegisterImage(1, 2, "ollama")).rejects.toThrow("offline");
-  await expect(api.openAiModels()).rejects.toBeInstanceOf(SearchConnectionError);
+  await expect(api.autoRegisterImage(1, 2, "openai")).rejects.toThrow("offline");
+  await expect(api.openAiModels("api", null, null)).rejects.toBeInstanceOf(SearchConnectionError);
 });
