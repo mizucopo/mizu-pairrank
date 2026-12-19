@@ -1,6 +1,5 @@
 export const messagesEn: Record<string, string> = {
   "ダウンロード中…": "Downloading…",
-  "保存をキャンセルしました。": "Save canceled.",
   "ZIP を保存しました。{path}": "ZIP saved to {path}",
   "スキップするバージョンを保存できませんでした。": "Could not save the version to skip.",
   "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。":

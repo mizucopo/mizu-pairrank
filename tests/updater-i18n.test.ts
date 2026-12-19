@@ -109,12 +109,14 @@ describe("localized update offers", () => {
     expect(skip).toHaveBeenLastCalledWith({ rid: 7, version: "1.2.4+build.7" });
   });
 
-  it("translates Save As cancellation and preserves the exact saved path on retry", async () => {
+  it("keeps cancellation silent across languages and preserves the saved path on retry", async () => {
     const { dialog, status, save, changeLanguage, download } = await offerUpdate();
     save.click();
-    await vi.waitFor(() => expect(status.textContent).toBe("保存をキャンセルしました。"));
+    await vi.waitFor(() => expect(save.disabled).toBe(false));
+    expect(status.textContent).toBe("");
     await changeLanguage("en");
-    expect(status.textContent).toBe("Save canceled.");
+    expect(status.textContent).toBe("");
+    expect(save.textContent).toBe("Download ZIP");
     expect(save.disabled).toBe(false);
     const path = "/Downloads/テスト {path} $&.zip";
     download.mockResolvedValueOnce(path);
