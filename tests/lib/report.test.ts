@@ -390,7 +390,7 @@ describe("saved PDF output", () => {
             .map((page) =>
               page
                 .replace(/\d+ \/ \d+$/, "")
-                .replace(/^Tier C/, "")
+                .replace(/^C/, "")
                 .replace(/^順位画像項目評価σ比較/, ""),
             )
             .join("");
@@ -443,7 +443,7 @@ describe("saved PDF output", () => {
     const texts = pageTexts(pdf);
     expect(texts.length).toBeGreaterThan(3);
     for (const text of texts.slice(0, -1)) expect(text).toContain("順位画像項目評価σ比較");
-    for (const entry of state.items) expect(texts.join("")).toContain(entry.name);
+    expect(texts.join("").match(/日本語の項目\d{3}/g)).toEqual(state.items.map(({ name }) => name));
   });
 
   it("flows a large single tier across pages with repeated labels and preserves long Japanese names", async () => {
@@ -452,11 +452,33 @@ describe("saved PDF output", () => {
     const pdf = await PDFDocument.load(await reportPdf(createReport(state, "tier", [])));
     const texts = pageTexts(pdf);
     expect(texts.length).toBeGreaterThan(2);
-    expect(texts.slice(1, -1).every((text) => text.includes("Tier C"))).toBe(true);
+    expect(texts.join("")).not.toMatch(/Tier [SABCD]/);
+    for (const page of texts.slice(1, -1)) expect(page.match(/C/g)).toHaveLength(1);
     expect(texts.join("")).not.toContain("項目（左ほど上位）");
-    for (const entry of state.items.slice(1)) expect(texts.join("")).toContain(entry.name);
-    expect(texts.join("")).toContain("折り返し");
+    expect(texts.join("").match(/日本語の項目\d{3}/g)).toEqual(
+      state.items.slice(1).map(({ name }) => name),
+    );
+    expect(texts.join("").match(/折/g)).toHaveLength(80);
     expect(texts.join("")).not.toContain("\ufffd");
+  });
+
+  it("uses one colored tier label for a wrapped grid, with and without images", async () => {
+    const state = list(Array.from({ length: 9 }, (_, i) => item(i + 1)));
+    const report = createReport(state, "tier", [], { "1": png, "7": png });
+    const html = htmlDocument(reportHtml(report));
+    const pdf = await PDFDocument.load(await withWebWorkers(() => reportPdf(report)));
+    const [text] = pageTexts(pdf);
+    expect(pdf.getPageCount()).toBe(1);
+    expect(text).toContain("あなたの Tier 表");
+    expect(text).not.toMatch(/Tier [SABCD]/);
+    const note = html.querySelector(".note")!.textContent;
+    expect(text?.split(note)[0]?.match(/[SABCD]/g)).toEqual(
+      [...html.querySelectorAll(".tier h3")].map((node) => node.textContent),
+    );
+    expect(text?.match(/日本語の項目\d{3}/g)).toEqual(
+      [...html.querySelectorAll(".name")].map((node) => node.textContent),
+    );
+    expect(text).toContain(note);
   });
 
   it("exports empty filtered views as valid PDFs", async () => {
@@ -465,6 +487,9 @@ describe("saved PDF output", () => {
         await reportPdf(createReport(list([item(1)]), view, [10])),
       );
       expect(pdf.getPageCount()).toBe(1);
+      expect(pageTexts(pdf)[0]).toContain(
+        view === "ranking" ? "あなたのランキング" : "あなたの Tier 表",
+      );
       expect(pageTexts(pdf)[0]).toContain("選択したタグをすべて持つ項目はありません。");
     }
   });

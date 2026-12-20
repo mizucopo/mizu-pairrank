@@ -138,9 +138,11 @@ export function mountApp(
     );
   }
   function listActionsTrigger(): HTMLButtonElement | null {
-    return root.querySelector<HTMLButtonElement>('[data-action="list-actions"]');
+    return root.querySelector<HTMLButtonElement>('.list-link[aria-expanded="true"]');
   }
   function rememberButton(button: HTMLButtonElement): ButtonFocus {
+    // The menu disappears on each render. Keep the row as the focus target.
+    if (button.closest("#list-actions")) button = listActionsTrigger() ?? button;
     const key = buttonKey(button);
     const isGlobal =
       button.closest(".sidebar") ||
@@ -162,8 +164,6 @@ export function mountApp(
     ) {
       const matches = matchingButtons(target.key);
       button = matches[target.index] ?? matches.find((candidate) => candidate.closest(".tabs"));
-      // A re-render closes the list actions. Restore focus to the visible trigger.
-      if (button?.closest("#list-actions")) button = listActionsTrigger() ?? undefined;
     }
     if (button && !button.disabled) button.focus({ preventScroll: true });
     else {
@@ -182,12 +182,6 @@ export function mountApp(
     document.documentElement.lang = getLocale();
     const lists = root.querySelector<HTMLElement>(".lists");
     const listScroll = { top: lists?.scrollTop ?? 0, left: lists?.scrollLeft ?? 0 };
-    const tierScroll = new Map(
-      [...root.querySelectorAll<HTMLElement>(".tier-items")].map((row) => [
-        row.dataset.focus,
-        row.scrollLeft,
-      ]),
-    );
     const tagEditor = root.querySelector<HTMLElement>(".tag-editor-list");
     const tagScroll = { top: tagEditor?.scrollTop ?? 0, left: tagEditor?.scrollLeft ?? 0 };
     const tagModal = renderedModal;
@@ -233,11 +227,13 @@ export function mountApp(
     // interpolating a secret into HTML or reading a saved key back from the OS.
     for (const field of ["braveKey", "openaiKey"] as const) {
       const input = root.querySelector<HTMLInputElement>(`#${field}`);
-      if (input)
-        input.value =
-          focus instanceof HTMLInputElement && focus.id === field
-            ? focus.value
-            : controller.state.drafts[field];
+      if (!input) continue;
+      input.value =
+        focus instanceof HTMLInputElement && focus.id === field
+          ? focus.value
+          : controller.state.drafts[field];
+      // A focused field can still contain typed text after auto-save clears the draft.
+      if (input.value) input.dataset.hadValue = "true";
     }
     const languageSelect = root.querySelector<HTMLSelectElement>("#app-language");
     if (languageSelect) languageSelect.value = getLanguagePreference();
@@ -256,6 +252,9 @@ export function mountApp(
     if (dialog instanceof HTMLDialogElement) {
       if (pendingButtonFocus?.modal !== renderedModal) pendingButtonFocus = null;
       dialog.showModal();
+      if (renderedModal?.kind === "delete-list") {
+        dialog.querySelector<HTMLButtonElement>("[autofocus]")?.focus();
+      }
       dialog.addEventListener("cancel", (event) => {
         event.preventDefault();
         controller.closeModal();
@@ -299,9 +298,6 @@ export function mountApp(
       renderedLists.scrollTop = listScroll.top;
       renderedLists.scrollLeft = listScroll.left;
     }
-    for (const row of root.querySelectorAll<HTMLElement>(".tier-items")) {
-      row.scrollLeft = tierScroll.get(row.dataset.focus) ?? 0;
-    }
     if (tagEditor && renderedModal === tagModal && renderedListId === tagListId) {
       const renderedTagEditor = root.querySelector<HTMLElement>(".tag-editor-list");
       if (renderedTagEditor) {
@@ -325,6 +321,7 @@ export function mountApp(
     }
     const field = target.dataset.draft;
     if (field === "braveKey" || field === "openaiKey") {
+      if (!target.value && !target.dataset.hadValue) return;
       const provider = searchProvider(field.slice(0, -3));
       if (provider) controller.editSearchSetting(provider, target.value);
     } else if (draftField(field)) {
@@ -401,33 +398,51 @@ export function mountApp(
         break;
     }
   });
-  function setListActionsOpen(open: boolean): void {
-    const actions = root.querySelector<HTMLElement>("#list-actions");
-    if (!actions || (!open && actions.hidden)) return;
+  function closeListActions(): void {
     const trigger = listActionsTrigger();
     if (!trigger) return;
-    actions.hidden = !open;
-    trigger.setAttribute("aria-expanded", String(open));
-    if (open) trigger.focus({ preventScroll: true });
+    trigger.setAttribute("aria-expanded", "false");
+    root.querySelector<HTMLElement>("#list-actions")!.hidden = true;
   }
+  function openListActions(trigger: HTMLButtonElement, x: number, y: number): void {
+    const actions = root.querySelector<HTMLElement>("#list-actions");
+    if (!actions || trigger.disabled || controller.state.modal || panel.open) return;
+    closeListActions();
+    trigger.setAttribute("aria-expanded", "true");
+    actions.hidden = false;
+    actions.style.left =
+      Math.max(4, Math.min(x, window.innerWidth - actions.offsetWidth - 4)) + "px";
+    actions.style.top =
+      Math.max(4, Math.min(y, window.innerHeight - actions.offsetHeight - 4)) + "px";
+    actions.scrollTop = 0;
+    actions.querySelector("button")?.focus({ preventScroll: true });
+  }
+  root.addEventListener("contextmenu", (event) => {
+    const target = event.target;
+    const trigger =
+      target instanceof Element ? target.closest<HTMLButtonElement>(".list-link") : null;
+    if (!trigger) {
+      closeListActions();
+      return;
+    }
+    event.preventDefault();
+    openListActions(trigger, event.clientX, event.clientY);
+  });
   root.addEventListener("focusin", (event) => {
     // WebKit can focus the root on pointer down, before the menu button receives its click.
     const target = event.target;
-    if (target !== root && target instanceof Element && !target.closest(".header-actions"))
-      setListActionsOpen(false);
+    if (target !== root && target instanceof Element && !target.closest("#list-actions"))
+      closeListActions();
   });
   root.addEventListener("click", (event) => {
     const target = event.target;
     if (!(target instanceof Element)) return;
     const button = target.closest("button");
-    if (button?.dataset.action === "list-actions") {
-      if (!button.disabled) setListActionsOpen(button.getAttribute("aria-expanded") !== "true");
-      return;
-    }
-    setListActionsOpen(false);
+    const trigger = button?.closest("#list-actions") ? listActionsTrigger() : null;
+    closeListActions();
     if (!(button instanceof HTMLButtonElement) || button.disabled) return;
     if (!(button.form && button.type === "submit")) {
-      pendingButtonFocus = rememberButton(button);
+      pendingButtonFocus = rememberButton(trigger ?? button);
       pendingFieldFocus = null;
     }
     const answer = answers.find((entry) => entry.value === button.dataset.answer);
@@ -447,9 +462,7 @@ export function mountApp(
       view === "tier" ||
       view === "settings"
     ) {
-      if (view === "settings" && controller.state.modal?.kind === "image")
-        controller.editImageSearchSettings();
-      else void controller.navigate(view);
+      void controller.navigate(view);
       return;
     }
     const id = Number(button.dataset.id);
@@ -480,10 +493,17 @@ export function mountApp(
         void openModal({ kind: "create-list" }, button);
         break;
       case "duplicate-list":
-        void controller.duplicateList();
+        if (trigger) void controller.duplicateList(Number(trigger.dataset.id));
         break;
       case "export-list":
-        void openModal({ kind: "export-list" }, button);
+      case "rename-list":
+      case "delete-list":
+      case "reset-comparisons":
+        if (trigger)
+          void openModal(
+            { kind: button.dataset.action, listId: Number(trigger.dataset.id) },
+            trigger,
+          );
         break;
       case "export-report":
         if (controller.state.view === "ranking" || controller.state.view === "tier")
@@ -500,15 +520,6 @@ export function mountApp(
         break;
       case "confirm-import":
         void controller.importList();
-        break;
-      case "rename-list":
-        void openModal({ kind: "rename-list" }, button);
-        break;
-      case "delete-list":
-        void openModal({ kind: "delete-list" }, button);
-        break;
-      case "reset-comparisons":
-        void openModal({ kind: "reset-comparisons" }, button);
         break;
       case "confirm-reset-comparisons":
         void controller.resetComparisons();
@@ -599,9 +610,6 @@ export function mountApp(
       case "test-search-connection":
         if (provider) void controller.testSearchConnection(provider);
         break;
-      case "remove-key":
-        if (provider) void controller.saveKey(provider, true);
-        break;
       case "refresh-openai-models":
         void controller.refreshOpenAiModels();
         break;
@@ -620,18 +628,48 @@ export function mountApp(
     }
   });
   root.addEventListener("keydown", (event) => {
+    const target = event.target;
+    if (
+      target instanceof HTMLButtonElement &&
+      target.matches(".list-link") &&
+      (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10"))
+    ) {
+      event.preventDefault();
+      const bounds = target.getBoundingClientRect();
+      openListActions(target, bounds.left, bounds.bottom);
+      return;
+    }
     const trigger = listActionsTrigger();
-    if (trigger?.getAttribute("aria-expanded") === "true") {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setListActionsOpen(false);
+    if (trigger) {
+      if (event.key === "Escape" || event.key === "Tab") {
+        if (event.key === "Escape") event.preventDefault();
+        closeListActions();
         trigger.focus({ preventScroll: true });
+      } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault();
+        const items = Array.from(root.querySelectorAll<HTMLButtonElement>("#list-actions button"));
+        const index = items.findIndex((button) => button === document.activeElement);
+        const step = event.key === "ArrowUp" ? -1 : 1;
+        items[(index + step + items.length) % items.length]?.focus();
       }
       return;
     }
     if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || controller.state.modal)
       return;
-    const target = event.target;
+    // A saved key is a placeholder. Deleting it cannot fire a native input event.
+    if (
+      target instanceof HTMLInputElement &&
+      !target.value &&
+      !target.disabled &&
+      !event.isComposing &&
+      (event.key === "Backspace" || event.key === "Delete")
+    ) {
+      const provider = searchProvider(target.dataset.storedKey);
+      if (provider) {
+        event.preventDefault();
+        controller.editSearchSetting(provider, "");
+      }
+    }
     if (target instanceof Element && target.closest("input, textarea, select, [contenteditable]"))
       return;
     const answer = answers.find((entry) => entry.key === event.key);

@@ -71,7 +71,8 @@ dialog[aria-busy="true"] button:disabled,
 [aria-busy="true"] button:disabled {
   cursor: wait;
 }
-:focus-visible {
+:focus-visible,
+.list-delete-actions button:focus {
   outline: 2px solid var(--gui-focus);
   outline-offset: 3px;
 }
@@ -189,6 +190,7 @@ button.text-button:disabled {
   outline-offset: -3px;
 }
 .list-link:hover,
+.list-link[aria-expanded="true"],
 .list-link.selected {
   background: var(--selection);
 }
@@ -221,23 +223,15 @@ button.text-button:disabled {
   min-width: 0;
   flex: 1;
 }
-.header-actions {
-  position: relative;
-  flex-shrink: 0;
-}
-.header-actions > button {
-  padding-bottom: var(--gui-gap);
-  font-size: var(--gui-icon);
-}
 #list-actions {
-  position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
-  z-index: 2;
+  position: fixed;
+  z-index: 4;
   display: grid;
   width: max-content;
-  max-width: calc(100vw - 100px);
-  min-width: 152px;
+  max-width: calc(100vw - 8px);
+  min-width: min(152px, 100vw - 8px);
+  max-height: calc(100dvh - 8px);
+  overflow: auto;
   padding: 6px;
   background: var(--gui-background);
   border: 1px solid var(--gui-line);
@@ -550,6 +544,9 @@ progress {
   grid-template-columns: 52px minmax(0, 1fr);
 }
 .tier-label {
+  position: sticky;
+  top: var(--gui-gap);
+  align-self: start;
   display: grid;
   place-items: center;
   color: var(--gui-primary);
@@ -559,21 +556,32 @@ progress {
   font-size: var(--gui-title);
 }
 .tier-items {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 224px), 1fr));
   gap: var(--gui-space);
-  overflow-x: auto;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .tier-card {
-  display: flex;
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  flex: 0 0 auto;
-  max-width: min(100%, 260px);
+}
+.tier-card .image-fallback {
+  display: grid;
+  place-items: center;
+  height: 54px;
+  overflow: hidden;
+  font-size: 12px;
+  text-align: center;
 }
 .tier-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   font-weight: 600;
 }
 .tier-empty {
@@ -652,6 +660,12 @@ progress {
 .form-actions {
   justify-content: flex-end;
   margin-top: var(--gui-space);
+}
+.list-delete-actions {
+  justify-content: center;
+}
+.list-delete-actions button {
+  width: 108px;
 }
 .export-image-option {
   display: flex;
@@ -801,15 +815,11 @@ progress {
 .account-row {
   flex-wrap: wrap;
 }
-.settings-label .text-button,
 .account-row .text-button {
   text-decoration: underline;
   text-underline-offset: 3px;
   padding: 0;
   text-align: start;
-}
-.settings-label .text-button {
-  font-size: var(--gui-note);
 }
 .settings-language select {
   max-width: 260px;

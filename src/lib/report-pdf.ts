@@ -1,13 +1,18 @@
-import { t } from "./i18n.js";
+import { getLocale, t } from "./i18n.js";
 import pdfMake from "pdfmake/build/pdfmake";
-import type { Content, TableCell, TDocumentDefinitions } from "pdfmake/interfaces";
+import type {
+  Content,
+  CustomTableLayout,
+  TableCell,
+  TDocumentDefinitions,
+} from "pdfmake/interfaces";
 import { splitGraphemes } from "unicode-segmenter/grapheme";
 
 import emojiDataUrl from "../assets/NotoEmoji.ttf?inline";
 import emojiCoverage from "../assets/NotoEmoji.ttf.coverage.txt?raw";
 import fontDataUrl from "../assets/NotoSansJP-Regular.otf?inline";
 import fontCoverage from "../assets/NotoSansJP-Regular.otf.coverage.txt?raw";
-import { tierPalette } from "./report.js";
+import { rankingHeaders, reportNote, reportStyle as style, tierPalette } from "./report.js";
 import type { Report, ReportEntry } from "./report.js";
 
 const fontName = "NotoSansJP";
@@ -92,119 +97,155 @@ function textRuns(text: string): TextRun[] {
   return runs;
 }
 
-function image(entry: ReportEntry): Content {
-  return entry.image
-    ? { image: entry.image, fit: [44, 44], alignment: "center" }
-    : { text: "—", alignment: "center", color: "#899181" };
+const pt = (pixels: number) => pixels * 0.75;
+
+const rankingLayout: CustomTableLayout = {
+  vLineWidth: () => 0,
+  hLineWidth: (line) => (line === 0 ? 0 : pt(1)),
+  hLineColor: () => style.border,
+  fillColor: () => style.surface,
+  paddingLeft: () => pt(8),
+  paddingRight: () => pt(8),
+  paddingTop: () => pt(6),
+  paddingBottom: () => pt(6),
+};
+
+// A fixed square cell centers both portrait and landscape PNGs without cropping.
+// Empty slots occupy the same area, keeping every caption on the same baseline.
+function image(entry: ReportEntry, view: Report["view"]): Content {
+  // Use the compact HTML thumbnail size for dense A4 rankings.
+  const size = pt(view === "ranking" ? style.compactThumbnail : style.thumbnail);
+  return {
+    tableAlignment: view === "ranking" ? "left" : "center",
+    table: {
+      widths: [size],
+      heights: size,
+      body: [
+        [
+          {
+            ...(entry.image
+              ? { image: entry.image, fit: [size, size] as [number, number] }
+              : { text: "—", color: style.placeholder }),
+            alignment: "center",
+            verticalAlignment: "middle",
+            fillColor: style.image,
+          },
+        ],
+      ],
+    },
+    layout: {
+      vLineWidth: () => 0,
+      hLineWidth: () => 0,
+      paddingLeft: () => 0,
+      paddingRight: () => 0,
+      paddingTop: () => 0,
+      paddingBottom: () => 0,
+    },
+  };
 }
 
-function ranking(report: Report): Content[] {
-  return [
-    { text: t("あなたのランキング"), style: "heading" },
-    {
-      table: {
-        headerRows: 1,
-        widths: [26, 46, "*", 42, 35, 39],
-        body: [
-          [t("順位"), t("画像"), t("項目"), t("評価"), "σ", t("比較")].map((text) => ({
-            text,
-            fillColor: "#eef1e9",
-          })),
-          ...report.entries.map((entry): TableCell[] => [
-            { text: String(entry.rank) },
-            image(entry),
-            { text: textRuns(entry.name) },
-            { text: entry.mu.toFixed(2) },
-            { text: entry.sigma.toFixed(2) },
-            { text: t("{count} 回", { count: entry.comparisonCount }) },
-          ]),
-        ],
-      },
-      layout: "lightHorizontalLines",
+function ranking(report: Report): Content {
+  // CSS widths include horizontal padding. Allow the longer English header to fit A4.
+  const { rank, image: picture, rating, count } = style.column;
+  const width = (pixels: number) => pt(pixels - 16);
+  return {
+    table: {
+      headerRows: 1,
+      keepWithHeaderRows: 1,
+      dontBreakRows: true,
+      widths: [
+        width(rank),
+        width(picture),
+        "*",
+        width(rating),
+        width(rating),
+        width(getLocale() === "en" ? 110 : count),
+      ],
+      body: [
+        rankingHeaders().map((text) => ({ text, fillColor: style.header })),
+        ...report.entries.map((entry): TableCell[] => [
+          { text: String(entry.rank), verticalAlignment: "middle" },
+          { stack: [image(entry, "ranking")], verticalAlignment: "middle" },
+          { text: textRuns(entry.name), verticalAlignment: "middle" },
+          { text: entry.mu.toFixed(2), verticalAlignment: "middle" },
+          { text: entry.sigma.toFixed(2), verticalAlignment: "middle" },
+          { text: t("{count} 回", { count: entry.comparisonCount }), verticalAlignment: "middle" },
+        ]),
+      ],
     },
-    {
-      text: t(
-        "推定評価の高い順。評価が同じ場合は登録順です。タグ別の順位は表示項目で振り直しています。",
-      ),
-      style: "note",
-    },
-  ];
+    layout: rankingLayout,
+  };
 }
 
 function tiers(report: Report): Content[] {
   const cardsPerRow = 4;
-  const tables: Content[] = [];
-  for (const tier of report.tiers) {
-    const body: TableCell[][] = [];
-    const label = (): TableCell => ({
-      text: tier.label,
-      fontSize: 16,
-      alignment: "center",
-      fillColor: tierPalette[tier.label].background,
-      color: tierPalette[tier.label].color,
-    });
-    if (!tier.entries.length) {
+  return report.tiers.map(({ label, entries }): Content => {
+    const palette = tierPalette[label];
+    // Offset the repeating label into the colored band so it appears once
+    // per page, even if a single long caption continues on the following page.
+    const body: TableCell[][] = [
+      [
+        {
+          text: label,
+          fontSize: pt(style.font.heading),
+          alignment: "center",
+          color: palette.color,
+          relativePosition: { x: 0, y: entries.length ? 24 : 11 },
+        },
+        {},
+        {},
+        {},
+        {},
+      ],
+    ];
+    if (!entries.length) {
       body.push([
-        label(),
-        { text: t("項目なし"), colSpan: cardsPerRow, color: "#67705f" },
+        {},
+        { text: t("項目なし"), colSpan: cardsPerRow, color: style.muted, margin: [4, 4] },
         {},
         {},
         {},
       ]);
     }
-    for (let offset = 0; offset < tier.entries.length; offset += cardsPerRow) {
-      const cards: TableCell[] = tier.entries.slice(offset, offset + cardsPerRow).map((entry) => ({
-        stack: [image(entry), { text: textRuns(entry.name), margin: [0, 5, 0, 3] }],
+    for (let offset = 0; offset < entries.length; offset += cardsPerRow) {
+      const cards: TableCell[] = entries.slice(offset, offset + cardsPerRow).map((entry) => ({
+        stack: [image(entry, "tier"), { text: textRuns(entry.name), margin: [0, pt(6), 0, 0] }],
         alignment: "center",
       }));
-      while (cards.length < cardsPerRow) cards.push({ text: "" });
-      // Repeat the label on each physical row, so a large tier flows across pages.
-      body.push([label(), ...cards]);
+      while (cards.length < cardsPerRow) cards.push({});
+      body.push([{}, ...cards]);
     }
-    tables.push({
+    return {
       table: {
         headerRows: 1,
-        widths: [36, "*", "*", "*", "*"],
-        body: [
-          [
-            {
-              text: `Tier ${tier.label}`,
-              fillColor: tierPalette[tier.label].background,
-              color: tierPalette[tier.label].color,
-            },
-            { text: "", colSpan: 4, fillColor: "#eef1e9" },
-            {},
-            {},
-            {},
-          ],
-          ...body,
-        ],
+        keepWithHeaderRows: 1,
+        dontBreakRows: true,
+        widths: [pt(style.column.tier), "*", "*", "*", "*"],
+        body,
       },
-      layout: "lightHorizontalLines",
-      margin: [0, 0, 0, 8],
-    });
-  }
-  return [
-    { text: t("あなたの Tier 表"), style: "heading" },
-    ...tables,
-    {
-      text: t(
-        "リスト全体の評価の最高値から最低値までを5等分。全項目が同じ評価のときは C に表示します。",
-      ),
-      style: "note",
-    },
-  ];
+      layout: {
+        vLineWidth: () => 0,
+        hLineColor: () => style.border,
+        hLineWidth: (line) => (line === body.length ? pt(1) : 0),
+        fillColor: (_row, _node, column) => (column === 0 ? palette.background : style.surface),
+        paddingLeft: (column) => (column ? pt(6) : 0),
+        paddingRight: (column) => (column ? pt(6) : 0),
+        paddingTop: (row) => (row > 1 ? pt(12) : 0),
+        paddingBottom: (row) => (row ? pt(16) : 0),
+      },
+    };
+  });
 }
 
 export async function renderPdf(report: Report): Promise<Uint8Array> {
   const content: Content[] = [
-    { text: textRuns(report.title), fontSize: 20, margin: [0, 0, 0, 8] },
+    { text: textRuns(report.title), fontSize: pt(style.font.title), margin: [0, 0, 0, pt(8)] },
     {
       text: t("{count} 項目 · {comparisons} 回の比較", {
         count: report.itemCount,
         comparisons: report.comparisonCount,
       }),
-      color: "#67705f",
+      color: style.muted,
     },
   ];
   if (report.selectedTagNames.length) {
@@ -212,16 +253,22 @@ export async function renderPdf(report: Report): Promise<Uint8Array> {
       text: textRuns(
         t("選択したタグ: {tags}（すべて一致）", { tags: report.selectedTagNames.join(" / ") }),
       ),
+      color: style.muted,
       margin: [0, 4, 0, 0],
     });
   }
   content.push({
     text: t("表示: {count} 項目", { count: report.matchingCount }),
-    margin: [0, 4, 0, 8],
-    color: "#67705f",
+    margin: [0, 4, 0, 0],
+    color: style.muted,
+  });
+  content.push({
+    text: t(report.view === "ranking" ? "あなたのランキング" : "あなたの Tier 表"),
+    style: "heading",
   });
   if (report.matchingCount) {
-    content.push(...(report.view === "ranking" ? ranking(report) : tiers(report)));
+    content.push(report.view === "ranking" ? ranking(report) : tiers(report));
+    content.push({ text: reportNote(report.view), style: "note" });
   } else {
     content.push({
       text: report.selectedTagNames.length
@@ -239,14 +286,23 @@ export async function renderPdf(report: Report): Promise<Uint8Array> {
       title: `${report.title} — ${report.view === "ranking" ? t("ランキング") : t("Tier 表")}`,
     },
     pageSize: "A4",
-    pageMargins: [32, 32, 32, 38],
-    defaultStyle: { font: fontName, fontSize: 10, color: "#283126" },
+    pageMargins: [36, 32, 36, 44],
+    background: (_, { width, height }) => ({
+      canvas: [{ type: "rect", x: 0, y: 0, w: width, h: height, color: style.page, lineWidth: 0 }],
+    }),
+    defaultStyle: { font: fontName, fontSize: pt(style.font.body), color: style.text },
     styles: {
-      heading: { fontSize: 14, margin: [0, 10, 0, 8] },
-      note: { fontSize: 8, color: "#67705f", margin: [0, 10, 0, 0] },
+      heading: { fontSize: pt(style.font.heading), margin: [0, pt(18), 0, pt(10)] },
+      note: { fontSize: pt(style.font.note), color: style.muted, margin: [0, 10, 0, 0] },
     },
     content,
-    footer: (page, pages) => ({ text: `${page} / ${pages}`, alignment: "center", fontSize: 8 }),
+    footer: (page, pages) => ({
+      text: `${page} / ${pages}`,
+      alignment: "center",
+      color: style.muted,
+      fontSize: 8,
+      margin: [0, 10, 0, 0],
+    }),
   };
   return new Uint8Array(await pdfMake.createPdf(definition).getBuffer());
 }

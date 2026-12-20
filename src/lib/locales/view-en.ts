@@ -53,6 +53,7 @@ export const viewEn: Record<string, string> = {
     "Save the list name, item names, and tags of “{name}” to a ZIP file.",
   "「{name}」の比較を最初からやり直しますか？":
     "Start comparisons for “{name}” over from the beginning?",
+  "「{name}」を削除します。": "“{name}” will be deleted.",
   "「{name}」を削除しますか？": "Delete “{name}”?",
   "「{name}」を削除しますか？項目からも外れます。":
     "Delete “{name}”? It will also be removed from items.",
@@ -76,7 +77,6 @@ export const viewEn: Record<string, string> = {
   エクスポート: "Export",
   "エクスポートしています…": "Exporting…",
   キャンセル: "Cancel",
-  キーを削除: "Delete key",
   システム設定に従う: "Follow system setting",
   "スキップは評価や比較回数に含まれません。":
     "Skipped pairs do not affect ratings or comparison counts.",
@@ -98,8 +98,6 @@ export const viewEn: Record<string, string> = {
   ファイルから登録: "Choose a local file",
   ファイルを選ぶ: "Choose file",
   ファイル形式: "File format",
-  "プラグのボタンで疎通テストを行うと、成功したサービスを画像検索に使えます。テストにも各サービスの料金・利用制限が適用されます。":
-    "Use the plug button to test the connection. Only services that pass the test are available for image search. The service's fees and usage limits also apply to the test.",
   マイリスト: "My lists",
   "モデル: {model}": "Model: {model}",
   モデル: "Model",
@@ -120,7 +118,7 @@ export const viewEn: Record<string, string> = {
   リスト操作: "List actions",
   リストをインポート: "Import list",
   リストをエクスポート: "Export list",
-  リストを削除: "Delete list",
+  "リストを削除しますか？": "Delete this list?",
   "リスト全体の評価の最高値から最低値までを5等分。各 Tier は左ほど上位です。":
     "The range from the highest to lowest rating is divided into five tiers. Items farther left rank higher within each tier.",
   リスト名: "List name",

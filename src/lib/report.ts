@@ -29,6 +29,34 @@ export type Report = {
   tiers: ReportTier[];
 };
 
+// Dimensions are CSS pixels. The PDF renderer converts them to points for A4.
+export const reportStyle = {
+  page: "#faf9f5",
+  text: "#283126",
+  muted: "#67705f",
+  surface: "#fff",
+  border: "#e0e4db",
+  header: "#eef1e9",
+  image: "#f0f1ed",
+  placeholder: "#899181",
+  font: { title: 28, heading: 20, body: 14, note: 12 },
+  column: { rank: 52, image: 72, rating: 70, count: 76, tier: 58 },
+  thumbnail: 52,
+  compactThumbnail: 40,
+} as const;
+
+export function rankingHeaders(): string[] {
+  return [t("順位"), t("画像"), t("項目"), t("評価"), "σ", t("比較")];
+}
+
+export function reportNote(view: ReportView): string {
+  return view === "ranking"
+    ? t("推定評価の高い順。評価が同じ場合は登録順です。タグ別の順位は表示項目で振り直しています。")
+    : t(
+        "リスト全体の評価の最高値から最低値までを5等分。各 Tier は左ほど上位です。全項目が同じ評価のときは C に表示します。",
+      );
+}
+
 export const tierPalette: Record<TierRow["label"], { background: string; color: string }> = {
   S: { background: "#f5ebd8", color: "#8d682e" },
   A: { background: "#f7e1d6", color: "#9b4b2c" },
@@ -155,14 +183,14 @@ function picture(entry: ReportEntry): string {
 }
 
 function rankingHtml(report: Report): string {
-  return `<table class="ranking"><caption>${e(t("あなたのランキング"))}</caption><colgroup><col class="rank" /><col class="image" /><col /><col class="rating" /><col class="rating" /><col class="count" /></colgroup><thead><tr><th scope="col">${e(t("順位"))}</th><th scope="col">${e(t("画像"))}</th><th scope="col">${e(t("項目"))}</th><th scope="col">${e(t("評価"))}</th><th scope="col">σ</th><th scope="col">${e(t("比較"))}</th></tr></thead><tbody>${report.entries
+  return `<table class="ranking"><caption>${e(t("あなたのランキング"))}</caption><colgroup><col class="rank" /><col class="image" /><col /><col class="rating" /><col class="rating" /><col class="count" /></colgroup><thead><tr>${rankingHeaders()
+    .map((header) => `<th scope="col">${e(header)}</th>`)
+    .join("")}</tr></thead><tbody>${report.entries
     .map(
       (entry) =>
         `<tr><th scope="row">${entry.rank}</th><td>${picture(entry)}</td><td class="name">${e(entry.name)}</td><td>${fixed(entry.mu)}</td><td>${fixed(entry.sigma)}</td><td>${e(t("{count} 回", { count: entry.comparisonCount }))}</td></tr>`,
     )
-    .join(
-      "",
-    )}</tbody></table><p class="note">${e(t("推定評価の高い順。評価が同じ場合は登録順です。タグ別の順位は表示項目で振り直しています。"))}</p>`;
+    .join("")}</tbody></table><p class="note">${e(reportNote("ranking"))}</p>`;
 }
 
 function tierHtml(report: Report): string {
@@ -175,12 +203,11 @@ function tierHtml(report: Report): string {
             : `<p class="tier-empty">${e(t("項目なし"))}</p>`
         }</section>`,
     )
-    .join(
-      "",
-    )}</div><p class="note">${e(t("リスト全体の評価の最高値から最低値までを5等分。各 Tier は左ほど上位です。全項目が同じ評価のときは C に表示します。"))}</p>`;
+    .join("")}</div><p class="note">${e(reportNote("tier"))}</p>`;
 }
 
 export function reportHtml(report: Report): string {
+  const style = reportStyle;
   const title = t(report.view === "ranking" ? "ランキング" : "Tier 表");
   const tags = report.selectedTagNames.length
     ? `<p class="tags">${e(t("選択したタグ: {tags}（すべて一致）", { tags: report.selectedTagNames.join(" / ") }))}</p>`
@@ -199,7 +226,7 @@ export function reportHtml(report: Report): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'" />
 <title>${e(report.title)} — ${title}</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#faf9f5;color:#283126;font:14px/1.6 system-ui,sans-serif}main{max-width:1100px;margin:0 auto;padding:32px}h1{font-size:28px;line-height:1.4;margin:0 0 8px;overflow-wrap:anywhere;white-space:pre-wrap}h2,caption{font-size:20px;font-weight:600;text-align:left;margin:24px 0 12px}.summary,.tags,.note,.tier-empty{color:#67705f}.tags,.name{overflow-wrap:anywhere;white-space:pre-wrap}.note{font-size:12px}table{width:100%;border-collapse:collapse;table-layout:fixed;background:#fff}th,td{padding:10px 8px;border-bottom:1px solid #e0e4db;text-align:left;vertical-align:middle}thead th{background:#eef1e9}.rank{width:52px}.image{width:72px}.rating{width:70px}.count{width:76px}.item-image{display:block;width:52px;height:52px;object-fit:contain;background:#f0f1ed;border-radius:6px}.placeholder{display:grid;place-items:center;color:#899181}.tier{display:grid;grid-template-columns:58px minmax(0,1fr);border:1px solid #e0e4db;background:white}.tier+.tier{border-top:0}.tier h3{margin:0;padding:16px 4px;text-align:center;display:grid;place-items:center;font-size:20px}.tier-items{margin:0;padding:12px;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:12px}.tier-items li{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;min-width:0}.tier-empty{padding:12px}.empty{padding:20px;background:white}@media(max-width:600px){main{padding:16px}.rank{width:40px}.image{width:52px}.rating{width:54px}.count{width:52px}th,td{padding:6px 4px;font-size:12px}.item-image{width:40px;height:40px}}@media print{body{background:white}main{max-width:none;padding:0}thead{display:table-header-group}.tier-items li{break-inside:avoid}img{break-inside:avoid}}
+*{box-sizing:border-box}body{margin:0;background:${style.page};color:${style.text};font:${style.font.body}px/1.6 system-ui,sans-serif}main{max-width:1100px;margin:0 auto;padding:32px}h1{font-size:${style.font.title}px;line-height:1.4;margin:0 0 8px;overflow-wrap:anywhere;white-space:pre-wrap}h2,caption{font-size:${style.font.heading}px;font-weight:600;text-align:left;margin:24px 0 12px}.summary,.tags,.note,.tier-empty{color:${style.muted}}.tags,.name{overflow-wrap:anywhere;white-space:pre-wrap}.note{font-size:${style.font.note}px}table{width:100%;border-collapse:collapse;table-layout:fixed;background:${style.surface}}th,td{padding:10px 8px;border-bottom:1px solid ${style.border};text-align:left;vertical-align:middle}thead th{background:${style.header}}.rank{width:${style.column.rank}px}.image{width:${style.column.image}px}.rating{width:${style.column.rating}px}.count{width:${style.column.count}px}.item-image{display:block;width:${style.thumbnail}px;height:${style.thumbnail}px;object-fit:contain;background:${style.image};border-radius:6px}.placeholder{display:grid;place-items:center;color:${style.placeholder}}.tier{display:grid;grid-template-columns:${style.column.tier}px minmax(0,1fr);border:1px solid ${style.border};background:white}.tier+.tier{border-top:0}.tier h3{margin:0;padding:16px 4px;text-align:center;display:grid;place-items:center;font-size:${style.font.heading}px}.tier-items{margin:0;padding:12px;list-style:none;display:grid;grid-template-columns:repeat(auto-fill,minmax(115px,1fr));gap:12px}.tier-items li{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;min-width:0}.tier-empty{padding:12px}.empty{padding:20px;background:white}@media(max-width:600px){main{padding:16px}.rank{width:40px}.image{width:52px}.rating{width:54px}.count{width:52px}th,td{padding:6px 4px;font-size:12px}.item-image{width:${style.compactThumbnail}px;height:${style.compactThumbnail}px}}@media print{body{background:white}main{max-width:none;padding:0}thead{display:table-header-group}.tier-items li{break-inside:avoid}img{break-inside:avoid}}
 </style>
 </head>
 <body><main><header><h1>${e(report.title)}</h1><p class="summary">${e(t("{count} 項目 · {comparisons} 回の比較", { count: report.itemCount, comparisons: report.comparisonCount }))}</p>${tags}<p class="summary">${e(t("表示: {count} 項目", { count: report.matchingCount }))}</p></header>${content}<p class="note">${e(t("評価と「順位ほぼ確定」の判定は、タグの表示に関係なくリスト全体で行います。"))}</p></main></body>

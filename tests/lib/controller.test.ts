@@ -425,7 +425,7 @@ describe("skipping comparisons", () => {
     expect(api.answer).not.toHaveBeenCalled();
     finish();
     await pending;
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     await controller.skipComparison();
     expect(api.nextPair).toHaveBeenCalledTimes(2);
   });
@@ -433,7 +433,7 @@ describe("skipping comparisons", () => {
   it("clears held pairs on comparison reset and list switch", async () => {
     const { controller, api, initial } = await skippingComparison();
     await controller.skipComparison();
-    await controller.openModal({ kind: "reset-comparisons" });
+    await controller.openModal({ kind: "reset-comparisons", listId: 1 });
     await controller.resetComparisons();
     await controller.startComparison();
     expect(api.nextPair).toHaveBeenLastCalledWith(initial.id, [], initial.revision);
@@ -452,7 +452,7 @@ async function listSelection(context: "startup" | "after deletion") {
   if (context === "after deletion") {
     await controller.initialize();
     controller.state.drafts.items = "deleted list draft";
-    await controller.openModal({ kind: "delete-list" });
+    await controller.openModal({ kind: "delete-list", listId: 1 });
   }
   const load = () => (context === "startup" ? controller.initialize() : controller.confirmDelete());
   return { api, controller, load };
@@ -465,7 +465,7 @@ describe("comparison reset", () => {
     const pair = controller.state.pair;
     await controller.resetComparisons();
     expect(api.resetComparisons).not.toHaveBeenCalled();
-    await controller.openModal({ kind: "reset-comparisons" });
+    await controller.openModal({ kind: "reset-comparisons", listId: 1 });
     controller.closeModal();
     expect(api.resetComparisons).not.toHaveBeenCalled();
     expect(controller.state.active).toBe(before);
@@ -482,7 +482,7 @@ describe("comparison reset", () => {
     api.resetComparisons.mockResolvedValue(reset);
     // A reset response is sufficient even if a subsequent sidebar read would fail.
     api.listSummaries.mockRejectedValueOnce("一覧を取得できません。");
-    await controller.openModal({ kind: "reset-comparisons" });
+    await controller.openModal({ kind: "reset-comparisons", listId: 1 });
     await controller.resetComparisons();
     expect(api.resetComparisons).toHaveBeenCalledExactlyOnceWith(initial.id);
     expect(controller.state.active).toEqual(reset);
@@ -506,7 +506,7 @@ describe("comparison reset", () => {
     const before = controller.state.active;
     const pair = controller.state.pair;
     api.resetComparisons.mockRejectedValueOnce("保存に失敗しました。");
-    await controller.openModal({ kind: "reset-comparisons" });
+    await controller.openModal({ kind: "reset-comparisons", listId: 1 });
     await controller.resetComparisons();
     expect(controller.state.error).toBe("保存に失敗しました。");
     expect(controller.state.modal?.kind).toBe("reset-comparisons");
@@ -527,7 +527,7 @@ describe("comparison reset", () => {
           finish = resolve;
         }),
     );
-    await controller.openModal({ kind: "reset-comparisons" });
+    await controller.openModal({ kind: "reset-comparisons", listId: 1 });
     const pending = controller.resetComparisons();
     await controller.resetComparisons();
     controller.closeModal();
@@ -547,7 +547,7 @@ describe("comparison reset", () => {
     await controller.initialize();
     api.resetComparisons.mockRejectedValueOnce("リストが見つかりません。");
     api.listSummaries.mockResolvedValue([summary(list(2))]);
-    await controller.openModal({ kind: "reset-comparisons" });
+    await controller.openModal({ kind: "reset-comparisons", listId: 1 });
     await controller.resetComparisons();
     expect(controller.state.active?.id).toBe(2);
     expect(controller.state.modal).toBeNull();
@@ -927,11 +927,11 @@ describe("portable list transfer", () => {
     await controller.exportList();
     expect(api.exportList).not.toHaveBeenCalled();
 
-    await controller.openModal({ kind: "export-list" });
+    await controller.openModal({ kind: "export-list", listId: 1 });
     expect(controller.state.exportIncludeImages).toBe(false);
     controller.setExportIncludeImages(true);
     controller.closeModal();
-    await controller.openModal({ kind: "export-list" });
+    await controller.openModal({ kind: "export-list", listId: 1 });
     expect(controller.state.exportIncludeImages).toBe(false);
     await controller.exportList();
     expect(api.exportList).toHaveBeenCalledExactlyOnceWith(1, false);
@@ -945,7 +945,7 @@ describe("portable list transfer", () => {
     api.exportList.mockResolvedValueOnce(false).mockRejectedValueOnce("保存に失敗しました。");
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
-    await controller.openModal({ kind: "export-list" });
+    await controller.openModal({ kind: "export-list", listId: 1 });
     controller.setExportIncludeImages(true);
 
     await controller.exportList();
@@ -987,7 +987,9 @@ describe("portable list transfer", () => {
               finish = () => resolve(null);
             }),
         );
-      await controller.openModal({ kind: operation === "export" ? "export-list" : "import-list" });
+      await controller.openModal(
+        operation === "export" ? { kind: "export-list", listId: 1 } : { kind: "import-list" },
+      );
       const run = () =>
         operation === "export" ? controller.exportList() : controller.importList();
       const pending = run();
@@ -1375,7 +1377,7 @@ describe("tag management", () => {
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
     controller.toggleTag(3);
-    await controller.openModal({ kind: "delete-list" });
+    await controller.openModal({ kind: "delete-list", listId: 1 });
     api.listSummaries.mockResolvedValueOnce([summary(second)]);
     await controller.confirmDelete();
     expect(controller.state.active?.id).toBe(2);
@@ -1409,11 +1411,11 @@ async function mutation(method: MutationMethod) {
   controller.state.drafts.items = "bulk draft";
   switch (method) {
     case "renameList":
-      await controller.openModal({ kind: "rename-list" });
+      await controller.openModal({ kind: "rename-list", listId: 1 });
       controller.state.drafts.name = "new list name";
       break;
     case "deleteList":
-      await controller.openModal({ kind: "delete-list" });
+      await controller.openModal({ kind: "delete-list", listId: 1 });
       break;
     case "renameItem":
       await controller.openModal({ kind: "rename-item", itemId: 11 });
@@ -1567,14 +1569,15 @@ describe("mutations after concurrent deletion", () => {
 });
 
 describe("explicit credential access", () => {
-  it("does not read credentials when entering settings or opening an image dialog", async () => {
+  it("does not read credentials on opening an image dialog until entering settings", async () => {
     const api = backend();
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
-    await controller.navigate("settings");
     await controller.openModal({ kind: "image", itemId: 11 });
     expect(api.searchSettings).not.toHaveBeenCalled();
     expect(controller.state.settings).toBeNull();
+    await controller.navigate("settings");
+    expect(api.searchSettings).toHaveBeenCalledOnce();
     expect(api.searchImages).not.toHaveBeenCalled();
   });
 
@@ -1608,7 +1611,11 @@ describe("explicit credential access", () => {
       case "rename-list":
       case "rename-item":
         await controller.openModal(
-          operation === "rename-item" ? { kind: operation, itemId: 11 } : { kind: operation },
+          operation === "rename-item"
+            ? { kind: operation, itemId: 11 }
+            : operation === "rename-list"
+              ? { kind: operation, listId: 1 }
+              : { kind: operation },
         );
         controller.state.drafts.name = "新しい名前";
         await controller.saveName();
@@ -1619,7 +1626,9 @@ describe("explicit credential access", () => {
       case "delete-list":
       case "delete-item":
         await controller.openModal(
-          operation === "delete-item" ? { kind: operation, itemId: 11 } : { kind: operation },
+          operation === "delete-item"
+            ? { kind: operation, itemId: 11 }
+            : { kind: operation, listId: 1 },
         );
         await controller.confirmDelete();
         expect(
@@ -1627,12 +1636,14 @@ describe("explicit credential access", () => {
         ).toHaveBeenCalledOnce();
         break;
       case "duplicate-list":
-        await controller.duplicateList();
+        await controller.duplicateList(1);
         expect(api.duplicateList).toHaveBeenCalledOnce();
         break;
       case "import-list":
       case "export-list":
-        await controller.openModal({ kind: operation });
+        await controller.openModal(
+          operation === "export-list" ? { kind: operation, listId: 1 } : { kind: operation },
+        );
         if (operation === "import-list") await controller.importList();
         else {
           controller.setExportIncludeImages(true);
@@ -1685,24 +1696,22 @@ describe("explicit credential access", () => {
     await controller.checkSearchSettings();
     await controller.navigate("ranking");
     await controller.checkSearchSettings();
-    await controller.navigate("settings");
     await controller.openModal({ kind: "create-list" });
     await controller.checkSearchSettings();
     expect(api.searchSettings).not.toHaveBeenCalled();
     controller.closeModal();
-    await controller.checkSearchSettings();
+    await controller.navigate("settings");
     expect(api.searchSettings).toHaveBeenCalledOnce();
     expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
   });
 
-  it("keeps unknown, unset and denied status distinct and retries only on an explicit check", async () => {
+  it("keeps unknown, unset and denied status distinct and retries on reopening settings", async () => {
     const api = backend();
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
-    await controller.navigate("settings");
     expect(controller.state.settings).toBeNull();
     expect(controller.state.checkedProviders).toEqual([]);
-    await controller.checkSearchSettings();
+    await controller.navigate("settings");
     expect(controller.state.settings?.braveConfigured).toBe(false);
     expect(controller.state.settings?.errors?.brave).toBeUndefined();
     expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
@@ -1718,15 +1727,13 @@ describe("explicit credential access", () => {
     await controller.answer("equal");
     expect(api.answer).toHaveBeenCalledOnce();
     expect(api.searchSettings).toHaveBeenCalledTimes(2);
-    await controller.navigate("settings");
-    expect(api.searchSettings).toHaveBeenCalledTimes(2);
     api.searchSettings.mockResolvedValueOnce({
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
       braveConfigured: true,
       defaultProvider: "brave",
     });
-    await controller.checkSearchSettings();
+    await controller.navigate("settings");
     expect(api.searchSettings).toHaveBeenCalledTimes(3);
     expect(controller.state.settings?.errors?.brave).toBeUndefined();
     expect(controller.availableBulkProviders()).toEqual(["brave"]);
@@ -1874,8 +1881,7 @@ describe("settings navigation", () => {
             };
           }),
       );
-      await controller.navigate("settings");
-      const abandoned = controller.checkSearchSettings();
+      const abandoned = controller.navigate("settings");
       await controller.openModal({ kind: "create-list" });
       const settings = {
         ...openAiSettings,
@@ -1921,7 +1927,6 @@ describe("settings navigation", () => {
       await controller.initialize();
       api.searchSettings.mockRejectedValueOnce(new Error("initial settings read failed"));
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       expect(controller.state.settings?.errors).toEqual({
         brave: "initial settings read failed",
         openai: "initial settings read failed",
@@ -1960,7 +1965,6 @@ describe("settings navigation", () => {
       const controller = new AppController(api, vi.fn());
       await controller.initialize();
       await controller.navigate("settings");
-      controller.state.drafts.braveKey = "saved-key";
       let finishOld: () => void = () => {};
       api.searchSettings.mockImplementationOnce(
         () =>
@@ -1976,8 +1980,9 @@ describe("settings navigation", () => {
             };
           }),
       );
-      await controller.saveKey("brave");
-      expect(api.searchSettings).not.toHaveBeenCalled();
+      controller.editSearchSetting("brave", "saved-key");
+      await controller.flushSettings();
+      expect(api.searchSettings).toHaveBeenCalledOnce();
       const checking = controller.checkSearchSettings();
       expect(controller.state.settings?.braveConfigured).toBe(true);
       await controller.navigate(destination === "screen" ? "ranking" : "items");
@@ -2029,8 +2034,7 @@ describe("settings navigation", () => {
             });
         }),
     );
-    await controller.navigate("settings");
-    const reading = controller.checkSearchSettings();
+    const reading = controller.navigate("settings");
     expect(controller.state.view).toBe("settings");
     await controller.navigate("ranking");
     expect(controller.state.view).toBe("ranking");
@@ -2069,8 +2073,7 @@ describe("settings navigation", () => {
             };
           }),
       );
-      await controller.navigate("settings");
-      const abandoned = controller.checkSearchSettings();
+      const abandoned = controller.navigate("settings");
       let finishNew: () => void = () => {};
       const pending = new Promise<void>((resolve) => {
         finishNew = resolve;
@@ -2090,8 +2093,7 @@ describe("settings navigation", () => {
           await pending;
           return currentSettings;
         });
-        await controller.navigate("settings");
-        current = controller.checkSearchSettings();
+        current = controller.navigate("settings");
       } else {
         await controller.openModal({ kind: "create-list" });
         controller.state.drafts.name = "new list";
@@ -2133,7 +2135,6 @@ describe("settings navigation", () => {
     const api = backend();
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
-    await controller.navigate("settings");
     let occupied = false;
     let finish: () => void = () => {};
     api.searchSettings.mockImplementation(() => {
@@ -2152,9 +2153,9 @@ describe("settings navigation", () => {
         };
       });
     });
-    const reading = controller.checkSearchSettings();
-    await controller.checkSearchSettings();
-    await controller.checkSearchSettings();
+    const reading = controller.navigate("settings");
+    await controller.navigate("settings");
+    await controller.navigate("settings");
     expect(api.searchSettings).toHaveBeenCalledOnce();
     await controller.openModal({ kind: "create-list" });
     controller.closeModal();
@@ -2194,8 +2195,7 @@ describe("settings navigation", () => {
             });
         }),
     );
-    await controller.navigate("settings");
-    const reading = controller.checkSearchSettings();
+    const reading = controller.navigate("settings");
     await controller.openModal({ kind: "create-list" });
     controller.closeModal();
     const queued = controller.checkSearchSettings();
@@ -2238,7 +2238,9 @@ describe("unchanged names", () => {
       const summaries = controller.state.lists;
       const summaryReads = api.listSummaries.mock.calls.length;
       controller.state.drafts.items = "unsaved items";
-      await controller.openModal(kind === "rename-list" ? { kind } : { kind, itemId: 11 });
+      await controller.openModal(
+        kind === "rename-list" ? { kind, listId: 1 } : { kind, itemId: 11 },
+      );
       if (padding) controller.state.drafts.name = `　 ${controller.state.drafts.name} \t`;
       await controller.saveName();
       expect(api.renameList).not.toHaveBeenCalled();
@@ -2264,20 +2266,20 @@ describe("credential mutation acknowledgments", () => {
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
       const field = provider === "brave" ? "braveKey" : "openaiKey";
-      controller.state.drafts[field] = " \t　 ";
-      await controller.saveKey(provider);
+      controller.editSearchSetting(provider, " \t　 ");
+      await controller.flushSettings();
       expect(controller.state.settingErrors[provider]).toBe("APIキーの形式が正しくありません。");
       expect(controller.state.drafts[field]).toBe(" \t　 ");
       expect(controller.state.busy).toBe(false);
       expect(api.setApiKey).not.toHaveBeenCalled();
-      expect(api.searchSettings).not.toHaveBeenCalled();
-      controller.state.drafts[field] = " saved-key ";
-      await controller.saveKey(provider);
+      expect(api.searchSettings).toHaveBeenCalledOnce();
+      controller.editSearchSetting(provider, " saved-key ");
+      await controller.flushSettings();
       expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith(provider, "saved-key");
       expect(controller.state.error).toBe("");
       expect(controller.state.drafts[field]).toBe("");
-      expect(controller.state.checkedProviders).toEqual([provider]);
-      expect(api.searchSettings).not.toHaveBeenCalled();
+      expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
+      expect(api.searchSettings).toHaveBeenCalledOnce();
     },
   );
 
@@ -2296,10 +2298,9 @@ describe("credential mutation acknowledgments", () => {
       });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
-      controller.state.drafts.braveKey = "saved-key";
       api.searchSettings.mockRejectedValueOnce(new Error("unexpected refresh"));
-      await controller.saveKey("brave", remove);
+      controller.editSearchSetting("brave", remove ? "" : "saved-key");
+      await controller.flushSettings();
       expect(controller.state.settings?.errors?.brave).toBeUndefined();
       expect(controller.state.settings?.braveConfigured).toBe(!remove);
       expect(controller.state.settings?.openaiConfigured).toBe(true);
@@ -2324,12 +2325,11 @@ describe("credential mutation acknowledgments", () => {
       const controller = new AppController(api, vi.fn());
       await controller.initialize();
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       const configured = provider === "brave" ? "braveConfigured" : "openaiConfigured";
       expect(controller.state.settings?.[configured]).toBe(false);
       expect(controller.state.checkedProviders).not.toContain(provider);
-      controller.state.drafts[provider === "brave" ? "braveKey" : "openaiKey"] = "saved-key";
-      await controller.saveKey(provider);
+      controller.editSearchSetting(provider, "saved-key");
+      await controller.flushSettings();
       expect(controller.state.settings?.[configured]).toBe(true);
       expect(controller.availableBulkProviders()).not.toContain(provider);
       expect(controller.state.settings?.errors?.[provider]).toBeUndefined();
@@ -2355,19 +2355,20 @@ describe("credential mutation acknowledgments", () => {
     "acknowledges successful %s key changes without reading the unchecked peer (remove=%s)",
     async (provider, remove, braveConfigured, openaiConfigured, defaultProvider) => {
       const api = backend();
-      api.searchSettings.mockRejectedValue(new Error("must not read credentials"));
+      api.searchSettings.mockRejectedValue(new Error("credential read failed"));
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      expect(controller.state.settings).toBeNull();
+      expect(controller.state.checkedProviders).toEqual([]);
       const field = provider === "brave" ? "braveKey" : "openaiKey";
-      controller.state.drafts[field] = "saved-key";
-      await controller.saveKey(provider, remove);
+      controller.editSearchSetting(provider, remove ? "" : "saved-key");
+      await controller.flushSettings();
       expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith(provider, remove ? "" : "saved-key");
       expect(controller.state.settings).toEqual({
         ...openAiSettings,
         braveConfigured,
         openaiConfigured,
         defaultProvider,
+        errors: { [provider === "brave" ? "openai" : "brave"]: "credential read failed" },
       });
       expect(controller.state.checkedProviders).toEqual([provider]);
       expect(controller.availableBulkProviders()).toEqual([]);
@@ -2375,7 +2376,7 @@ describe("credential mutation acknowledgments", () => {
       expect(controller.state.notice).toBe(remove ? "APIキーを削除しました。" : "");
       expect(controller.state.error).toBe("");
       expect(controller.state.busy).toBe(false);
-      expect(api.searchSettings).not.toHaveBeenCalled();
+      expect(api.searchSettings).toHaveBeenCalledOnce();
     },
   );
 
@@ -2396,11 +2397,10 @@ describe("credential mutation acknowledgments", () => {
       });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       const field = provider === "brave" ? "braveKey" : "openaiKey";
-      controller.state.drafts[field] = "saved-key";
       api.searchSettings.mockRejectedValueOnce(new Error("keyring read failed"));
-      await controller.saveKey(provider, remove);
+      controller.editSearchSetting(provider, remove ? "" : "saved-key");
+      await controller.flushSettings();
       expect(api.searchSettings).toHaveBeenCalledOnce();
       expect(controller.state.error).toBe("");
       expect(controller.state.notice).toBe(remove ? "APIキーを削除しました。" : "");
@@ -2441,16 +2441,16 @@ describe("credential mutation acknowledgments", () => {
         openaiConfigured: true,
         defaultProvider: "brave" as const,
       };
-      api.searchSettings.mockResolvedValueOnce(settings);
+      if (checked) api.searchSettings.mockResolvedValueOnce(settings);
+      else api.searchSettings.mockRejectedValueOnce(new Error("credential read failed"));
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      if (checked) await controller.checkSearchSettings();
       const before = controller.state.settings;
       const known = [...controller.state.checkedProviders];
       const field = provider === "brave" ? "braveKey" : "openaiKey";
-      controller.state.drafts[field] = "retry-key";
       api.setApiKey.mockRejectedValueOnce(new Error("keyring write failed"));
-      await controller.saveKey(provider, remove);
+      controller.editSearchSetting(provider, remove ? "" : "retry-key");
+      await controller.flushSettings();
       expect(controller.state.drafts[field]).toBe(remove ? "" : "retry-key");
       expect(controller.state.settings).toEqual(
         before && {
@@ -2462,22 +2462,22 @@ describe("credential mutation acknowledgments", () => {
       expect(controller.state.checkedProviders).toEqual(known);
       expect(controller.state.notice).toBe("");
       expect(controller.state.settingErrors[provider]).toContain("設定を保存できませんでした");
-      expect(api.searchSettings).toHaveBeenCalledTimes(checked ? 1 : 0);
-      await controller.saveKey(provider, remove);
+      expect(api.searchSettings).toHaveBeenCalledOnce();
+      controller.editSearchSetting(provider, remove ? "" : "retry-key");
+      await controller.flushSettings();
       expect(api.setApiKey).toHaveBeenCalledTimes(2);
       expect(controller.state.error).toBe("");
       expect(controller.state.drafts[field]).toBe("");
       if (checked && provider === "openai" && !remove)
         expect(api.searchSettings.mock.calls).toEqual([[], [true]]);
-      else expect(api.searchSettings).toHaveBeenCalledTimes(checked ? 1 : 0);
+      else expect(api.searchSettings).toHaveBeenCalledOnce();
     },
   );
 
-  it("checks both providers only when explicitly requested after saving a key", async () => {
+  it("rechecks both providers when opening settings again after saving a key", async () => {
     const api = backend();
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    controller.state.drafts.openaiKey = "saved-key";
     const current = {
       ...openAiSettings,
       verifiedProviders: ["brave"] as SearchProvider[],
@@ -2487,17 +2487,19 @@ describe("credential mutation acknowledgments", () => {
       defaultProvider: "brave" as const,
     };
     api.searchSettings.mockResolvedValueOnce(current);
-    await controller.saveKey("openai");
-    expect(controller.state.checkedProviders).toEqual(["openai"]);
+    controller.editSearchSetting("openai", "saved-key");
+    await controller.flushSettings();
+    expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
     expect(controller.availableBulkProviders()).toEqual([]);
-    expect(api.searchSettings).not.toHaveBeenCalled();
-    await controller.checkSearchSettings();
+    expect(api.searchSettings).toHaveBeenCalledOnce();
+    controller.closeSettings();
+    await controller.navigate("settings");
     expect(controller.state.settings).toEqual(current);
     expect(controller.state.checkedProviders).toEqual(expect.arrayContaining(["brave", "openai"]));
     expect(controller.state.provider).toBe("brave");
     expect(controller.state.drafts.openaiKey).toBe("");
     expect(controller.state.error).toBe("");
-    expect(api.searchSettings).toHaveBeenCalledOnce();
+    expect(api.searchSettings).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -2508,7 +2510,12 @@ describe("comparison state and persistence boundaries", () => {
       const api = backend();
       const controller = new AppController(api, vi.fn());
       await controller.initialize();
-      const modal = kind === "rename-item" ? { kind, itemId: 11 } : { kind };
+      const modal =
+        kind === "rename-item"
+          ? { kind, itemId: 11 }
+          : kind === "rename-list"
+            ? { kind, listId: 1 }
+            : { kind };
       await controller.openModal(modal);
       controller.state.drafts.name = " \t　 ";
       await controller.saveName();
@@ -2594,7 +2601,7 @@ describe("comparison state and persistence boundaries", () => {
     await controller.initialize();
     expect(controller.state.view).toBe("ranking");
 
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     controller.state.drafts.name = "改名後";
     await controller.saveName();
     expect(controller.state.view).toBe("items");
@@ -2621,7 +2628,7 @@ describe("comparison state and persistence boundaries", () => {
     await controller.initialize();
     expect(controller.state.view).toBe("ranking");
 
-    await controller.openModal({ kind: "delete-list" });
+    await controller.openModal({ kind: "delete-list", listId: 1 });
     await controller.confirmDelete();
     expect(controller.state.active).toEqual(remaining);
     expect(controller.state.view).toBe("items");
@@ -2937,7 +2944,7 @@ describe("comparison state and persistence boundaries", () => {
       const controller = new AppController(api, vi.fn());
       await controller.initialize();
       controller.state.drafts.items = "only for the deleted list";
-      await controller.openModal({ kind: "delete-list" });
+      await controller.openModal({ kind: "delete-list", listId: 1 });
       api.listSummaries.mockResolvedValue(
         destination === "remaining list" ? [summary(second)] : [],
       );
@@ -2963,7 +2970,7 @@ describe("comparison state and persistence boundaries", () => {
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
     controller.state.drafts.items = "deleted list draft";
-    await controller.openModal({ kind: "delete-list" });
+    await controller.openModal({ kind: "delete-list", listId: 1 });
     api.listSummaries.mockRejectedValueOnce(new Error("一覧の更新に失敗しました"));
     await controller.confirmDelete();
     expect(controller.state.lists).toEqual([summary(second)]);
@@ -2985,7 +2992,7 @@ describe("comparison state and persistence boundaries", () => {
     await controller.initialize();
     controller.state.drafts.items = "deleted list draft";
     await controller.navigate("ranking");
-    await controller.openModal({ kind: "delete-list" });
+    await controller.openModal({ kind: "delete-list", listId: 1 });
     api.listSummaries
       .mockResolvedValueOnce([summary(replacement), summary(remaining)])
       .mockResolvedValueOnce([summary(remaining)]);
@@ -3004,13 +3011,13 @@ describe("comparison state and persistence boundaries", () => {
     const { controller, api, initial } = await comparison();
     const summaries = controller.state.lists;
     controller.state.drafts.items = "keep this draft";
-    await controller.openModal({ kind: "delete-list" });
+    await controller.openModal({ kind: "delete-list", listId: 1 });
     api.deleteList.mockRejectedValueOnce(new Error("削除できません"));
     await controller.confirmDelete();
     expect(controller.state.active).toEqual(initial);
     expect(controller.state.lists).toEqual(summaries);
     expect(controller.state.pair).toEqual(proposal(initial));
-    expect(controller.state.modal).toEqual({ kind: "delete-list" });
+    expect(controller.state.modal).toEqual({ kind: "delete-list", listId: 1 });
     expect(controller.state.drafts.items).toBe("keep this draft");
     expect(controller.state.error).toBe("削除できません");
   });
@@ -3052,7 +3059,7 @@ describe("comparison state and persistence boundaries", () => {
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
     for (const name of ["一度目の変更", "二度目の変更"]) {
-      await controller.openModal({ kind: "rename-list" });
+      await controller.openModal({ kind: "rename-list", listId: 1 });
       controller.state.drafts.name = name;
       api.renameList.mockResolvedValueOnce({ ...first, name });
       api.listSummaries.mockRejectedValueOnce(new Error("一覧の更新に失敗しました"));
@@ -3736,7 +3743,7 @@ describe("undoing the last comparison answer", () => {
     await controller.answer("equal");
     await controller.skipComparison();
     await controller.navigate("items");
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     expect(api.undoAnswer).toHaveBeenCalledExactlyOnceWith(saved.id, saved.revision);
     expect(api.answer).toHaveBeenCalledTimes(1);
     expect(api.nextPair).toHaveBeenCalledTimes(2);
@@ -3752,7 +3759,7 @@ describe("undoing the last comparison answer", () => {
 
   it("does not undo while another answer is pending or while a modal is open", async () => {
     const { api, controller, saved } = await answeredComparison();
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     await controller.undoAnswer();
     expect(api.undoAnswer).not.toHaveBeenCalled();
     controller.closeModal();
@@ -3868,7 +3875,7 @@ describe("undoing the last comparison answer", () => {
       const changed = { ...saved, revision: saved.revision + 1 };
       if (operation === "rename") {
         api.renameList.mockResolvedValue(changed);
-        await controller.openModal({ kind: "rename-list" });
+        await controller.openModal({ kind: "rename-list", listId: 1 });
         controller.state.drafts.name = "変更後";
         await controller.saveName();
       } else if (operation === "add") {
@@ -3890,7 +3897,7 @@ describe("undoing the last comparison answer", () => {
         await controller.changeImage("local");
       } else {
         api.resetComparisons.mockResolvedValue(changed);
-        await controller.openModal({ kind: "reset-comparisons" });
+        await controller.openModal({ kind: "reset-comparisons", listId: 1 });
         await controller.resetComparisons();
       }
       expect(controller.state.active?.revision).toBe(changed.revision);
@@ -4024,7 +4031,6 @@ describe("OpenAI image search settings", () => {
       });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       controller.editSearchSetting("model", "second");
       expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
       await controller.refreshOpenAiModels();
@@ -4041,7 +4047,6 @@ describe("OpenAI image search settings", () => {
       expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith("second", mode, "fetched");
       const restarted = new AppController(api, vi.fn());
       await restarted.navigate("settings");
-      await restarted.checkSearchSettings();
       expect(restarted.state.drafts.openaiModel).toBe("second");
       expect(restarted.state.openaiModels).toEqual(["first", "second"]);
       expect(restarted.state.openaiAuthMode).toBe(mode);
@@ -4070,7 +4075,6 @@ describe("OpenAI image search settings", () => {
     });
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     api.openAiModels
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce(["different"]);
@@ -4102,7 +4106,6 @@ describe("OpenAI image search settings", () => {
       .mockResolvedValueOnce(connected);
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     controller.editSearchSetting("openai", "replacement-key");
     controller.editSearchSetting("model", "replacement-model");
     await controller.flushSettings();
@@ -4115,7 +4118,8 @@ describe("OpenAI image search settings", () => {
     expect(controller.state.openaiModels).toEqual(catalog.openaiModels);
     expect(controller.state.drafts.openaiModel).toBe("saved-model");
     expect(controller.availableBulkProviders()).toEqual(["brave"]);
-    await controller.saveKey("openai", true);
+    controller.editSearchSetting("openai", "");
+    await controller.flushSettings();
     expect(controller.state.openaiModels).toEqual([]);
     expect(controller.state.drafts.openaiModel).toBe("");
     await controller.refreshOpenAiModels();
@@ -4128,7 +4132,6 @@ describe("OpenAI image search settings", () => {
     api.searchSettings.mockResolvedValueOnce(connected).mockRejectedValueOnce(new Error("offline"));
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     controller.editSearchSetting("openai", "replacement-key");
     await controller.flushSettings();
     expect(api.searchSettings).toHaveBeenLastCalledWith(true);
@@ -4157,7 +4160,6 @@ describe("OpenAI image search settings", () => {
       .mockResolvedValueOnce(connected);
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     const changing = controller.changeOpenAiAuthMode("chatgpt");
     expect(controller.state.openaiModels).toEqual([]);
     expect(controller.state.drafts.openaiModel).toBe("");
@@ -4183,7 +4185,6 @@ describe("OpenAI image search settings", () => {
     api.searchSettings.mockResolvedValueOnce(connected);
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     api.saveOpenAiSettings.mockRejectedValueOnce(new Error("settings write failed"));
     controller.editSearchSetting("model", "replacement-model");
     await controller.flushSettings();
@@ -4241,7 +4242,7 @@ describe("OpenAI image search settings", () => {
     );
     const reading = controller.refreshOpenAiModels();
     await controller.navigate("items");
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     controller.state.drafts.name = "renamed";
     let finishWrite = (_list: ListState) => {};
     api.renameList.mockImplementationOnce(
@@ -4330,7 +4331,6 @@ describe("OpenAI image search settings", () => {
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
     await controller.checkSearchSettings();
-    await controller.checkSearchSettings();
     expect(controller.state.provider).toBe("openai");
     expect(controller.state.settings).toMatchObject(settings);
     expect(controller.state.drafts.openaiModel).toBe("");
@@ -4397,7 +4397,6 @@ describe("ChatGPT status transitions", () => {
     });
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     controller.state.openaiModels = ["old-account-model"];
     await controller.connectChatGpt(true);
     expect(controller.state.provider).toBe("openai");
@@ -4427,7 +4426,6 @@ describe("ChatGPT status transitions", () => {
       api.searchSettings.mockResolvedValueOnce(saved);
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       controller.state.openaiModels = ["previous-model"];
       api.disconnectChatGpt.mockRejectedValueOnce(
         new Error("端末の接続は解除しましたが、リモートでの失効を確認できませんでした。"),
@@ -4465,7 +4463,6 @@ describe("ChatGPT status transitions", () => {
     const api = backend();
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     api.searchSettings.mockResolvedValue({
       ...openAiSettings,
       braveConfigured: false,
@@ -4500,10 +4497,9 @@ describe("independent OpenAI credential settings", () => {
     api.searchSettings.mockResolvedValue(settings);
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     controller.state.openaiAuthMode = "api";
-    controller.state.drafts.openaiKey = "new-api-key";
-    await controller.saveKey("openai");
+    controller.editSearchSetting("openai", "new-api-key");
+    await controller.flushSettings();
     expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith("openai", "new-api-key");
     expect(controller.state.settings?.openaiAuthMode).toBe("chatgpt");
     expect(controller.state.settings?.errors?.openai).toBe("ChatGPTの接続を確認してください。");
@@ -4526,7 +4522,6 @@ describe("initial saved OpenAI preferences", () => {
     });
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     expect(controller.state.drafts.openaiModel).toBe("");
     expect(controller.state.openaiAuthMode).toBe("chatgpt");
     expect(controller.state.settings?.openaiModel).toBe("persisted-unlisted-model");
@@ -4564,7 +4559,6 @@ describe("ChatGPT connection status confirmation", () => {
     });
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     controller.state.openaiModels = ["previous-account-model"];
     api.connectChatGpt.mockRejectedValueOnce(
       new Error("新しい接続は保存しましたが、以前の資格情報を削除できませんでした。"),
@@ -4591,7 +4585,6 @@ describe("ChatGPT connection status confirmation", () => {
     api.searchSettings.mockResolvedValue(saved);
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     api.connectChatGpt.mockRejectedValueOnce(new Error("認証の開始前に接続できませんでした。"));
     await controller.connectChatGpt(true);
     expect(controller.state.settings).toEqual(saved);
@@ -4611,7 +4604,6 @@ describe("ChatGPT connection status confirmation", () => {
         .mockRejectedValueOnce(new Error("status read failed"));
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       if (outcome === "error")
         api.connectChatGpt.mockRejectedValueOnce(new Error("previous-record cleanup failed"));
       await controller.connectChatGpt(true);
@@ -4646,7 +4638,6 @@ describe("ChatGPT connection status confirmation", () => {
     });
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     api.connectChatGpt.mockRejectedValueOnce(new Error("previous-record cleanup failed"));
     await controller.connectChatGpt(true);
     expect(controller.state.settings).toMatchObject(saved);
@@ -4686,14 +4677,17 @@ describe("saved ChatGPT profiles", () => {
   it("restores the target profile catalog and retains search results and unrelated drafts", async () => {
     const api = backend();
     const saved = profileSettings();
-    api.searchSettings.mockResolvedValueOnce(saved).mockResolvedValueOnce({
-      ...saved,
-      chatgptActiveProfile: "issued-client-b",
-      openaiCatalogId: "profile-b",
-      openaiModel: "profile-b-model",
-      openaiModels: ["profile-b-model"],
-      defaultProvider: "brave",
-    });
+    api.searchSettings
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce(saved)
+      .mockResolvedValueOnce({
+        ...saved,
+        chatgptActiveProfile: "issued-client-b",
+        openaiCatalogId: "profile-b",
+        openaiModel: "profile-b-model",
+        openaiModels: ["profile-b-model"],
+        defaultProvider: "brave",
+      });
     const controller = new AppController(api, vi.fn());
     await controller.initialize();
     await controller.openModal({ kind: "image", itemId: 11 });
@@ -4706,7 +4700,7 @@ describe("saved ChatGPT profiles", () => {
     };
     controller.state.candidates = [candidate];
     controller.state.searched = true;
-    controller.editImageSearchSettings();
+    await controller.navigate("settings");
     controller.state.drafts.openaiKey = "unsaved-key";
     controller.state.openaiModels = ["previous-account-model"];
     await controller.selectChatGptProfile("issued-client-b");
@@ -4756,7 +4750,6 @@ describe("saved ChatGPT profiles", () => {
       });
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     await controller.connectChatGpt(true);
     expect(controller.state.settings?.chatgptProfiles).toEqual([...profiles, added]);
     await controller.selectChatGptProfile("issued-client-a");
@@ -4790,7 +4783,6 @@ describe("saved ChatGPT profiles", () => {
       else api.searchSettings.mockRejectedValueOnce(new Error("status refresh unavailable"));
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       await controller.disconnectChatGpt();
       expect(controller.state.settings?.chatgptProfiles).toEqual(disconnectedProfiles);
       expect(controller.state.settings?.chatgptActiveProfile).toBe("issued-client-a");
@@ -4822,7 +4814,6 @@ describe("saved ChatGPT profiles", () => {
         });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       await controller.selectChatGptProfile("issued-client-b");
       expect(controller.state.settings?.chatgptProfiles).toEqual(profiles);
       expect(controller.state.settings?.chatgptActiveProfile).toBe("issued-client-a");
@@ -4843,7 +4834,6 @@ describe("saved ChatGPT profiles", () => {
     api.searchSettings.mockResolvedValue(saved);
     const controller = new AppController(api, vi.fn());
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     await controller.selectChatGptProfile("issued-client-a");
     await controller.selectChatGptProfile("missing-profile");
     expect(api.selectChatGptProfile).not.toHaveBeenCalled();
@@ -4890,11 +4880,13 @@ describe("OpenAI settings read recovery", () => {
       const api = backend();
       api.searchSettings.mockResolvedValue(settings);
       const controller = new AppController(api, vi.fn());
-      await controller.navigate("settings");
-      if (timing === "after initial read") await controller.checkSearchSettings();
+      if (timing === "after initial read") {
+        await controller.navigate("settings");
+        controller.closeSettings();
+      }
       controller.state.drafts.openaiModel = "unsaved-manual-model";
       controller.state.openaiAuthMode = "chatgpt";
-      await controller.checkSearchSettings();
+      await controller.navigate("settings");
       expect(controller.state.drafts.openaiModel).toBe("persisted-model");
       expect(controller.state.openaiAuthMode).toBe("api");
       expect(controller.state.settings?.openaiModel).toBe("persisted-model");
@@ -4925,12 +4917,10 @@ describe("OpenAI settings read recovery", () => {
       });
       const controller = new AppController(api, vi.fn());
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       api.searchSettings.mockClear();
       const modelsRead = controller.refreshOpenAiModels();
       await controller.navigate("items");
-      await controller.navigate("settings");
-      const settingsRead = controller.checkSearchSettings();
+      const settingsRead = controller.navigate("settings");
       await Promise.resolve();
       const callsWhileNativeBusy = api.searchSettings.mock.calls.length;
       finishModels();
@@ -4959,7 +4949,7 @@ describe("OpenAI settings read recovery", () => {
     await controller.openModal({ kind: "image", itemId: 11 });
     await controller.checkSearchSettings();
     await controller.searchImages();
-    controller.editImageSearchSettings();
+    await controller.navigate("settings");
     const target = controller.state.imageSearchReturn;
     await controller.navigate("settings");
     expect(controller.state.imageSearchReturn).toEqual(target);
@@ -5150,7 +5140,6 @@ describe("search verification across concurrent changes", () => {
       const { api, controller } = setup();
       await controller.initialize();
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       const provider = field === "model" ? "openai" : "brave";
       let finish!: () => void;
       api.testSearchConnection.mockImplementationOnce(
@@ -5207,7 +5196,8 @@ describe("search verification across concurrent changes", () => {
     ]);
     expect(api.testSearchConnection).toHaveBeenCalledExactlyOnceWith("brave", null);
     expect(controller.availableBulkProviders()).toEqual(["brave"]);
-    await controller.saveKey("brave", true);
+    controller.editSearchSetting("brave", "");
+    await controller.flushSettings();
     expect(controller.availableBulkProviders()).toEqual([]);
     expect(controller.state.settings?.openaiConfigured).toBe(true);
   });
@@ -5271,7 +5261,7 @@ describe("search verification across concurrent changes", () => {
     expect(controller.state.drafts.openaiKey).toBe("");
   });
 
-  it("does not send a model from the previous mode when switching before an explicit read", async () => {
+  it("does not send a model from the previous mode when switching after an automatic read", async () => {
     const { api, controller } = setup();
     await controller.navigate("settings");
     api.searchSettings.mockResolvedValueOnce({
@@ -5286,16 +5276,15 @@ describe("search verification across concurrent changes", () => {
     });
     await controller.changeOpenAiAuthMode("chatgpt");
     expect(api.saveOpenAiSettings).toHaveBeenCalledExactlyOnceWith(null, "chatgpt", null);
-    expect(api.searchSettings).toHaveBeenCalledExactlyOnceWith(true);
+    expect(api.searchSettings.mock.calls).toEqual([[], [true]]);
     expect(controller.state.drafts.openaiModel).toBe("saved-model");
-    expect(controller.state.checkedProviders).toEqual(["openai"]);
+    expect(controller.state.checkedProviders).toEqual(["brave", "openai"]);
   });
 
   it("prevents stale reads during a test and handles unrelated search rejection independently", async () => {
     const { api, controller } = setup();
     await controller.initialize();
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     let finish!: () => void;
     api.testSearchConnection.mockImplementationOnce(
       () =>
@@ -5304,8 +5293,10 @@ describe("search verification across concurrent changes", () => {
         }),
     );
     const testing = controller.testSearchConnection("openai");
-    await controller.checkSearchSettings();
+    controller.closeSettings();
+    await controller.navigate("settings");
     expect(api.searchSettings).toHaveBeenCalledOnce();
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
     await controller.navigate("items");
     await controller.openModal({ kind: "image", itemId: 11 });
     api.searchImages.mockImplementationOnce(async () => {
@@ -5321,7 +5312,6 @@ describe("search verification across concurrent changes", () => {
   it("revokes only OpenAI on catalog auth rejection and keeps it on network failure", async () => {
     const { api, controller } = setup();
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     api.openAiModels
       .mockRejectedValueOnce(new Error("offline"))
       .mockRejectedValueOnce(new SearchConnectionError("auth"));
@@ -5334,7 +5324,6 @@ describe("search verification across concurrent changes", () => {
   it("never tests the old key after a rejected autosave or leaks its diagnostic", async () => {
     const { api, controller } = setup();
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     api.setApiKey.mockRejectedValueOnce(new Error("do-not-display"));
     controller.editSearchSetting("brave", "do-not-display");
     await controller.testSearchConnection("brave");
@@ -5350,7 +5339,6 @@ describe("search verification across concurrent changes", () => {
       const { api, controller } = setup();
       await controller.initialize();
       await controller.navigate("settings");
-      await controller.checkSearchSettings();
       await controller.navigate("items");
       const error = new SearchConnectionError("画像検索の設定で疎通テストを実行してください。");
       if (kind === "manual") {
