@@ -1,6 +1,6 @@
 {
   "name": "mizu-pairrank",
-  "version": "6.1.1",
+  "version": "6.1.2",
   "description": "Mizu Pairrank",
   "private": true,
   "type": "module",
