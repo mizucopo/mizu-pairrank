@@ -10,7 +10,13 @@ use crate::images::{CandidateSeed, validate_public_url};
 use reqwest::{Client, Request, Response, StatusCode, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
 use tokio::sync::OwnedSemaphorePermit;
 
 const RESPONSES_URL: &str = "https://api.openai.com/v1/responses";
@@ -606,6 +612,63 @@ impl SseDecoder {
     }
 }
 
+// The terminal output can omit items already delivered by response.output_item.done.
+// Match by call ID even when that omission has shifted the final array positions.
+fn merge_search_calls(output: &mut Vec<Value>, mut calls: BTreeMap<usize, Value>) {
+    let mut positions = HashMap::new();
+    calls.retain(|&index, call| {
+        let Some(id) = call["id"].as_str() else {
+            return true;
+        };
+        if positions.contains_key(id) {
+            return false;
+        }
+        positions.insert(id.to_owned(), index);
+        true
+    });
+    let mut remaining = Vec::new();
+    let mut next_position = 0;
+    for (index, mut item) in output.drain(..).enumerate() {
+        let position = match item["id"].as_str() {
+            Some(id) if positions.contains_key(id) => Some(positions[id]),
+            Some(_) if calls.get(&index).is_some_and(|call| call["id"].is_string()) => None,
+            _ => Some(index),
+        };
+        if item["type"] == "web_search_call"
+            && let Some(position) = position
+            && let Some(call) = calls.get_mut(&position)
+        {
+            // Keep explicit final arrays (including empty ones) and terminal failures.
+            if item["status"] == "completed"
+                && item["results"].is_null()
+                && call["status"] == "completed"
+                && call["results"].is_array()
+            {
+                item["results"] = call["results"].take();
+            }
+            *call = item;
+            next_position = position.saturating_add(1);
+        } else {
+            remaining.push((next_position, item));
+        }
+    }
+    // Only fill gaps between known stream positions. A final-only item
+    // must also follow the last call that preceded it in the final array.
+    let mut remaining = remaining.into_iter().peekable();
+    let mut start = 0;
+    for (position, call) in calls {
+        for _ in start..position {
+            let Some((_, item)) = remaining.next_if(|(earliest, _)| *earliest < position) else {
+                break;
+            };
+            output.push(item);
+        }
+        output.push(call);
+        start = position.saturating_add(1);
+    }
+    output.extend(remaining.map(|(_, item)| item));
+}
+
 fn completed_response(chunks: &[Vec<u8>], context: &ErrorContext<'_>) -> Result<Value, String> {
     // Some services send a JSON error even with a successful HTTP status.
     if let Some(error) = json_error(chunks) {
@@ -613,18 +676,29 @@ fn completed_response(chunks: &[Vec<u8>], context: &ErrorContext<'_>) -> Result<
     }
     let mut decoder = SseDecoder::default();
     let mut completed = None;
+    let mut calls = BTreeMap::new();
     for chunk in chunks {
         decoder.push(chunk, |event, data| {
             if data == b"[DONE]" {
                 return Ok(());
             }
-            let value: Value = serde_json::from_slice(data)
+            let mut value: Value = serde_json::from_slice(data)
                 .map_err(|_| "OpenAIのストリームを読み取れませんでした。".to_owned())?;
             let kind = value.get("type").and_then(Value::as_str).unwrap_or(event);
             if !event.is_empty() && event != kind {
                 return Err("OpenAIのストリームのイベント種別が一致しません。".to_owned());
             }
             match kind {
+                "response.output_item.done" if completed.is_none() => {
+                    let item = &value["item"];
+                    if item["type"] == "web_search_call"
+                        && let Some(index) = value["output_index"]
+                            .as_u64()
+                            .and_then(|n| usize::try_from(n).ok())
+                    {
+                        calls.insert(index, value["item"].take());
+                    }
+                }
                 "response.completed" => {
                     if completed.is_some() {
                         return Err("OpenAIのストリームの完了イベントが重複しています。".to_owned());
@@ -672,13 +746,19 @@ fn completed_response(chunks: &[Vec<u8>], context: &ErrorContext<'_>) -> Result<
             None,
         ));
     }
-    completed.ok_or_else(|| {
+    let mut response = completed.ok_or_else(|| {
         context.with_metadata(
             "OpenAIの画像検索が完了する前にストリームが終了しました。再試行してください。"
                 .to_owned(),
             None,
         )
-    })
+    })?;
+    if !calls.is_empty()
+        && let Some(output) = response.get_mut("output").and_then(Value::as_array_mut)
+    {
+        merge_search_calls(output, calls);
+    }
+    Ok(response)
 }
 
 pub(crate) fn image_results(response: &Value, model: &str) -> Result<Vec<CandidateSeed>, String> {
@@ -913,6 +993,15 @@ mod tests {
             json!({"type": kind, "response": response})
         )
         .into_bytes()
+    }
+
+    fn search_done(index: u64, id: &str, result: Value) -> Vec<u8> {
+        let item = json!({
+            "type": "web_search_call", "id": id, "status": "completed", "results": [result]
+        });
+        let data =
+            json!({"type": "response.output_item.done", "output_index": index, "item": item});
+        format!("event: response.output_item.done\ndata: {data}\n\n").into_bytes()
     }
 
     fn success() -> HttpResponse {
@@ -1412,8 +1501,142 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn streamed_search_results_survive_omission_from_the_final_output_in_both_auth_modes() {
+        for mode in [OpenAiAuthMode::Api, OpenAiAuthMode::Chatgpt] {
+            let stream = [
+                search_done(1, "search", image_result()),
+                event(
+                    "response.completed",
+                    json!({"status":"completed","output":[]}),
+                ),
+                b"data: [DONE]\n\n".to_vec(),
+            ]
+            .concat();
+            let (client, transport) = client(credentials(mode), vec![response(200, stream)]);
+            let candidates = client.search("猫").await.unwrap();
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].title, "猫 at sunset");
+            assert_eq!(transport.requests.lock().unwrap().len(), 1);
+        }
+    }
+
     #[test]
-    fn only_completed_final_output_supplies_images_and_terminal_failures_reject_partial_results() {
+    fn streamed_searches_keep_output_order_and_use_each_final_call_once() {
+        let settings = OpenAiSettings::default();
+        let context = ErrorContext {
+            settings: &settings,
+            secret: API_SECRET,
+            status: StatusCode::OK,
+            request_id: None,
+        };
+        let first = search_done(1, "first", image_result());
+        let second = search_done(2, "second", image_result());
+        let mut final_image = image_result();
+        final_image["image_url"] = json!("https://cdn.example.com/second.png");
+        let mut final_response = completed_images(vec![final_image.clone()]);
+        final_response["output"][0]["id"] = json!("second");
+        let completed = completed_response(
+            &[second, first, event("response.completed", final_response)],
+            &context,
+        )
+        .unwrap();
+        let output = completed["output"].as_array().unwrap();
+        assert_eq!(output.len(), 2);
+        assert_eq!(output[0]["id"], "first");
+        assert_eq!(output[1]["id"], "second");
+        assert_eq!(output[1]["results"], json!([final_image]));
+        let candidates = image_results(&completed, "model").unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].image_url, "https://cdn.example.com/photo.png");
+    }
+
+    #[test]
+    fn streamed_and_final_only_searches_keep_distinct_ids_at_the_same_array_position() {
+        let mut first = completed_images(vec![image_result()])["output"][0].take();
+        first["id"] = json!("first");
+        let mut second = first.clone();
+        second["id"] = json!("second");
+        let mut third = first.clone();
+        third["id"] = json!("third");
+        for (start, mut output) in [
+            (0, vec![third.clone()]),
+            (usize::MAX - 1, vec![first.clone(), third.clone()]),
+        ] {
+            merge_search_calls(
+                &mut output,
+                BTreeMap::from([(start, first.clone()), (start + 1, second.clone())]),
+            );
+            assert_eq!(output, [first.clone(), second.clone(), third.clone()]);
+        }
+    }
+
+    #[tokio::test]
+    async fn streamed_failed_search_prevents_partial_success_when_omitted_from_final_output() {
+        let failed = json!({
+            "type": "response.output_item.done", "output_index": 1,
+            "item": {"id": "second", "type": "web_search_call", "status": "failed"}
+        });
+        let stream = [
+            search_done(0, "first", image_result()),
+            format!("data: {failed}\n\n").into_bytes(),
+            event(
+                "response.completed",
+                json!({"status":"completed","output":[]}),
+            ),
+        ]
+        .concat();
+        let (client, _) = client(
+            credentials(OpenAiAuthMode::Chatgpt),
+            vec![response(200, stream)],
+        );
+        let error = client.search("猫").await.err().unwrap();
+        assert!(error.contains("画像検索ツールが完了していません"));
+    }
+
+    #[test]
+    fn streamed_results_only_fill_missing_data_for_completed_calls() {
+        let streamed = completed_images(vec![image_result()])["output"][0].take();
+        let mut output = vec![
+            json!({"type":"web_search_call", "status":"completed"}),
+            json!({"type":"web_search_call", "status":"completed", "results":[]}),
+            json!({"type":"web_search_call", "status":"failed"}),
+        ];
+        merge_search_calls(
+            &mut output,
+            BTreeMap::from([(0, streamed.clone()), (1, streamed.clone()), (2, streamed)]),
+        );
+        assert_eq!(output.len(), 3);
+        assert_eq!(output[0]["results"], json!([image_result()]));
+        assert_eq!(output[1]["results"], json!([]));
+        assert!(output[2].get("results").is_none());
+        assert!(image_results(&json!({"output":output}), "model").is_err());
+    }
+
+    #[tokio::test]
+    async fn streamed_images_still_require_public_urls_and_precede_response_completion() {
+        let mut unsafe_result = image_result();
+        unsafe_result["source_website_url"] = json!("http://localhost/private");
+        let stream = [
+            search_done(0, "unsafe", unsafe_result),
+            event(
+                "response.completed",
+                json!({"status":"completed","output":[]}),
+            ),
+            search_done(1, "late", image_result()),
+        ]
+        .concat();
+        let (client, _) = client(
+            credentials(OpenAiAuthMode::Chatgpt),
+            vec![response(200, stream)],
+        );
+        let error = client.search("猫").await.err().unwrap();
+        assert!(error.contains("利用できる画像URL・出典URL"));
+        assert!(!error.contains("localhost"));
+    }
+
+    #[test]
+    fn terminal_failures_reject_completed_search_items() {
         let settings = OpenAiSettings::default();
         let context = ErrorContext {
             settings: &settings,
@@ -1421,10 +1644,7 @@ mod tests {
             status: StatusCode::OK,
             request_id: Some("req_stream"),
         };
-        let progress = event(
-            "response.output_item.done",
-            json!({"output": [image_result()]}),
-        );
+        let progress = search_done(0, "search", image_result());
         for ending in [
             event(
                 "response.failed",
@@ -1505,6 +1725,7 @@ mod tests {
                     request_id: Some("req_stream".to_owned()),
                     chunks: vec![
                         event("response.created", json!({"status": "in_progress"})),
+                        search_done(0, "search", image_result()),
                         event("response.failed", json!({"error": error})),
                     ],
                 },
