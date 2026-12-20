@@ -299,6 +299,56 @@ function sourceHost(source: string): string {
 function exportImageOption(s: AppState): string {
   return `<label class="export-image-option" for="export-include-images"><input id="export-include-images" type="checkbox" data-focus="export-include-images" aria-describedby="export-image-help"${s.exportIncludeImages ? " checked" : ""}${disabled(s)} />${t("画像を含める")}</label><p id="export-image-help" class="muted small">${t("画像は既定では含みません。再配布できる権利のある画像だけを含めてください。")}</p>`;
 }
+export function destructiveConfirmation(s: AppState) {
+  const modal = s.modal;
+  if (modal?.kind === "delete-item") {
+    const name = s.active?.items.find((item) => item.id === modal.itemId)?.name ?? "";
+    return {
+      title: t("項目を削除"),
+      message: [
+        t("「{name}」を削除しますか？", { name }),
+        t("比較とランキングから除外します。他の項目の評価は維持されます。"),
+      ].join(" "),
+      confirmLabel: t("削除する"),
+    };
+  }
+  if (modal?.kind !== "delete-list" && modal?.kind !== "reset-comparisons") return null;
+  const name = s.lists.find((list) => list.id === modal.listId)?.name ?? "";
+  if (modal.kind === "delete-list") {
+    return {
+      title: t("リストを削除しますか？"),
+      message: [
+        t("「{name}」を削除します。", { name }),
+        t("このリストの項目と比較履歴も削除されます。"),
+      ].join(" "),
+      cancelLabel: "No",
+      confirmLabel: "Yes",
+    };
+  }
+  return {
+    title: t("比較をリセット"),
+    message: [
+      t("「{name}」の比較を最初からやり直しますか？", { name }),
+      t(
+        "比較履歴・評価・比較回数・順位ほぼ確定の判定履歴を初期化します。この操作は元に戻せません。",
+      ),
+      t("リスト名・項目・タグ・画像は残ります。順位は登録順に戻ります。"),
+    ].join(" "),
+    confirmLabel: t("リセットする"),
+  };
+}
+
+// Forms keep their inputs and validation when a native file picker is cancelled.
+function formActions(s: AppState, label: string, action?: string): string {
+  const cancelDisabled = s.readPending === "image" ? "" : disabled(s);
+  const executeDisabled =
+    action === "start-bulk-images" && !s.bulkProvider ? " disabled" : disabled(s);
+  return `<footer class="gui-actions">
+    <button type="button" class="gui-button" data-action="close-modal"${action ? " autofocus" : ""}${cancelDisabled}>${t("キャンセル")}</button>
+    <button class="gui-button gui-primary" ${action ? `type="button" data-action="${action}"` : 'type="submit"'}${executeDisabled}>${label}</button>
+  </footer>`;
+}
+
 function modalView(s: AppState): string {
   const modal = s.modal;
   if (!modal) return "";
@@ -310,7 +360,7 @@ function modalView(s: AppState): string {
   let body: string;
   if (modal.kind === "export-list") {
     title = t("リストをエクスポート");
-    body = `<p>${e(t("「{name}」のリスト名・項目名・タグを ZIP ファイルに保存します。", { name: listName ?? "" }))}</p><p class="muted">${t("比較履歴・評価は含みません。")}</p>${exportImageOption(s)}${s.busy ? `<p role="status">${t("エクスポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+    body = `<p>${e(t("「{name}」のリスト名・項目名・タグを ZIP ファイルに保存します。", { name: listName ?? "" }))}</p><p class="muted">${t("比較履歴・評価は含みません。")}</p>${exportImageOption(s)}${s.busy ? `<p role="status">${t("エクスポートしています…")}</p>` : ""}${formActions(s, t("保存先を選ぶ"), "confirm-export")}`;
   } else if (modal.kind === "export-report") {
     title = t("{view}を出力", { view: modal.view === "ranking" ? t("ランキング") : t("Tier 表") });
     const options = Object.entries(reportFormats)
@@ -319,13 +369,14 @@ function modalView(s: AppState): string {
           `<option value="${format}"${s.reportFormat === format ? " selected" : ""}>${label}</option>`,
       )
       .join("");
-    body = `<p>${e(t("「{name}」の、現在のタグ絞り込みに一致する全項目を保存します。", { name: s.active?.name ?? "" }))}</p><label for="report-format">${t("ファイル形式")}</label><select id="report-format" data-focus="report-format"${disabled(s)}>${options}</select>${s.reportFormat === "markdown" ? "" : exportImageOption(s)}${s.busy ? `<p role="status">${t("表を作成・保存しています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-report-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+    body = `<p>${e(t("「{name}」の、現在のタグ絞り込みに一致する全項目を保存します。", { name: s.active?.name ?? "" }))}</p><label for="report-format">${t("ファイル形式")}</label><select id="report-format" data-focus="report-format"${disabled(s)}>${options}</select>${s.reportFormat === "markdown" ? "" : exportImageOption(s)}${s.busy ? `<p role="status">${t("表を作成・保存しています…")}</p>` : ""}${formActions(s, t("保存先を選ぶ"), "confirm-report-export")}`;
   } else if (modal.kind === "import-list") {
     title = t("リストをインポート");
-    body = `<p>${t("Mizu Pairrank でエクスポートした ZIP ファイルから、リスト名・項目名・タグを取り込みます。画像が含まれる場合は画像も取り込みます。")}</p><p class="muted">${t("新しいリストとして追加します。既存のリストは変更せず、比較は最初から始められます。")}</p>${s.busy ? `<p role="status">${t("インポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-import"${disabled(s)}>${t("ファイルを選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+    body = `<p>${t("Mizu Pairrank でエクスポートした ZIP ファイルから、リスト名・項目名・タグを取り込みます。画像が含まれる場合は画像も取り込みます。")}</p><p class="muted">${t("新しいリストとして追加します。既存のリストは変更せず、比較は最初から始められます。")}</p>${s.busy ? `<p role="status">${t("インポートしています…")}</p>` : ""}${formActions(s, t("ファイルを選ぶ"), "confirm-import")}`;
   } else if (modal.kind === "bulk-image") {
     title = t("未登録画像を一括登録");
     const run = s.bulkRun;
+    if (run && !s.busy) return "";
     const providers = configuredSearchProviders(s);
     const missing = s.active?.items.filter((entry) => !entry.image).length ?? 0;
     let providerChoice = `<p class="muted">${t("検索設定でキーや接続を設定し、疎通テストを実行してください。")}<button type="button" class="text-button" data-view="settings">${t("検索設定を開く")}</button></p>`;
@@ -335,9 +386,12 @@ function modalView(s: AppState): string {
       providerChoice = `<p>${t("検索元: {provider}", { provider: providerNames[providers[0]!] })}</p>`;
     }
     const summary = run
-      ? `<div class="bulk-progress" role="status"><p>${t("{done} / {total} 件を処理 · 登録 {registered} 件 · 見送り {skipped} 件", { done: run.done, total: run.total, registered: run.registered, skipped: run.skipped })}</p><progress max="${run.total}" value="${run.done}" aria-label="${t("画像登録の進捗")}"></progress>${run.running ? `<p class="muted">${run.stopping ? t("現在の項目が終わり次第停止します…") : t("画像を検索して登録しています…")}</p>` : `<p>${run.stopped ? t("停止しました。") : s.error ? t("途中で停止しました。") : t("一括処理が完了しました。")}</p>`}</div>`
+      ? `<div class="bulk-progress" role="status"><p>${t("{done} / {total} 件を処理 · 登録 {registered} 件 · 見送り {skipped} 件", { done: run.done, total: run.total, registered: run.registered, skipped: run.skipped })}</p><progress max="${run.total}" value="${run.done}" aria-label="${t("画像登録の進捗")}"></progress><p class="muted">${run.stopping ? t("現在の項目が終わり次第停止します…") : t("画像を検索して登録しています…")}</p></div>`
       : "";
-    body = `<p>${t("開いているリストの画像未登録 {count} 件を処理します。各サービスの料金・利用制限が適用されます。", { count: run?.total ?? missing })}</p>${run ? "" : credentialAccess(s, true) + providerChoice}${summary}<div class="form-actions">${run?.running ? `<button type="button" class="secondary" data-action="stop-bulk-images"${run.stopping ? " disabled" : ""}>${run.stopping ? t("停止待ち") : t("停止")}</button>` : run ? `<button type="button" class="secondary" data-action="close-modal">${t("閉じる")}</button>` : `<button type="button" data-action="start-bulk-images"${s.busy || !s.bulkProvider ? " disabled" : ""}>${t("一括登録を開始")}</button><button type="button" class="secondary" data-action="close-modal">${t("キャンセル")}</button>`}</div>`;
+    const actions = run
+      ? `<div class="form-actions"><button type="button" class="secondary" data-action="stop-bulk-images"${run.stopping || !run.running ? " disabled" : ""}>${run.stopping ? t("停止待ち") : t("停止")}</button></div>`
+      : formActions(s, t("一括登録を開始"), "start-bulk-images");
+    body = `<p>${t("開いているリストの画像未登録 {count} 件を処理します。各サービスの料金・利用制限が適用されます。", { count: run?.total ?? missing })}</p>${run ? summary : credentialAccess(s, true) + providerChoice}${actions}`;
   } else if (modal.kind === "tags") {
     title =
       modal.itemId === undefined
@@ -354,10 +408,7 @@ function modalView(s: AppState): string {
                 modal.itemId === undefined
                   ? ""
                   : `<label class="tag-assignment"><input id="item-tag-${tag.id}" type="checkbox" data-tag-id="${tag.id}" data-focus="tag-${tag.id}"${item?.tagIds.includes(tag.id) ? " checked" : ""}${disabled(s)} /><span class="sr-only">${e(t("{item} に {tag} を付ける", { item: item?.name ?? "", tag: tag.name }))}</span></label>`;
-              const actions =
-                s.tagDeletingId === tag.id
-                  ? `<div class="tag-delete-confirm"><span>${e(t("「{name}」を削除しますか？項目からも外れます。", { name: tag.name }))}</span><button type="button" class="danger small" data-action="confirm-tag-delete"${disabled(s)}>${t("削除する")}</button><button type="button" class="secondary small" data-action="cancel-tag-delete"${disabled(s)}>${t("キャンセル")}</button></div>`
-                  : `<button type="button" class="text-button small" data-action="edit-tag" data-id="${tag.id}" aria-label="${e(t("{name} の名前を変更", { name: tag.name }))}"${disabled(s)}>${t("名前")}</button><button type="button" class="text-button small danger-text" data-action="delete-tag" data-id="${tag.id}" aria-label="${e(t("{name} を削除", { name: tag.name }))}"${disabled(s)}>${t("削除")}</button>`;
+              const actions = `<button type="button" class="text-button small" data-action="edit-tag" data-id="${tag.id}" aria-label="${e(t("{name} の名前を変更", { name: tag.name }))}"${disabled(s)}>${t("名前")}</button><button type="button" class="text-button small danger-text" data-action="delete-tag" data-id="${tag.id}" aria-label="${e(t("{name} を削除", { name: tag.name }))}"${disabled(s)}>${t("削除")}</button>`;
               const nameElement = modal.itemId === undefined ? "span" : "label";
               return `<div class="tag-editor-row">${assignment}<${nameElement} class="tag-editor-name"${modal.itemId === undefined ? "" : ` for="item-tag-${tag.id}"`}>${e(tag.name)} <small>${t("{count} 件", { count })}</small></${nameElement}><div class="tag-editor-actions">${actions}</div></div>`;
             })
@@ -393,25 +444,22 @@ function modalView(s: AppState): string {
           ? t("検索するには、まず保存済みの設定を読み込んでください。")
           : t("検索設定でキーや接続を設定し、疎通テストを実行してください。");
     body = `<div class="image-options"><button class="secondary" data-action="local-image"${disabled(s)}>${t("ファイルから登録")}</button><button class="text-button" data-action="no-image"${s.busy || !item?.image ? " disabled" : ""}>${t("画像なしにする")}</button></div><div class="divider"></div><h3>${t("ネットで画像を探す")}</h3>${credentialAccess(s, !needsCheck)}<form data-form="search-images" class="image-search"><label class="sr-only" for="search-provider">${t("検索元")}</label><select id="search-provider" data-focus="provider"${s.busy || !providers.length ? " disabled" : ""}>${configured ? "" : `<option value="" selected disabled>${t("選択してください")}</option>`}${options}</select><label class="sr-only" for="image-query">${t("検索語")}</label><input id="image-query" data-draft="query" data-focus="query" value="${e(s.drafts.query)}" required${disabled(s)} />${searchAction}</form>${configured && s.provider === "openai" ? `<p class="muted small">${e(t("モデル: {model}", { model: s.settings?.openaiModel ?? s.drafts.openaiModel }))} · ${s.settings?.openaiAuthMode === "chatgpt" ? (s.settings.chatgptConnected && s.settings.chatgptSharing ? "Using ChatGPT plan" : t("ChatGPTプラン（未接続）")) : t("API（都度課金）")} <button type="button" class="text-button" data-view="settings"${disabled(s)}>${t("モデル・取得方法を変更")}</button></p>` : ""}${readError || !configured ? `<p id="image-search-status" class="muted">${settingsMessage}<button class="text-button" data-view="settings"${disabled(s)}>${t("検索設定を開く")}</button></p>` : ""}${s.busy ? `<p role="status">${t("処理中です…")}</p>` : ""}${s.searched && !s.candidates.length && !s.busy && !s.error ? `<p class="empty compact">${t("画像が見つかりませんでした。検索語や検索元を変えてみてください。")}</p>` : ""}<div class="image-results">${s.candidates.map((candidate, index) => `<button class="image-result" data-action="choose-image" data-index="${index}"${disabled(s)}><img src="${e(candidate.previewUrl)}" alt="${e(candidate.title)}" loading="lazy" /><span>${e(candidate.title)}</span><small title="${e(candidate.sourceUrl)}">${e(sourceHost(candidate.sourceUrl))}</small></button>`).join("")}</div>${item?.image?.sourceUrl ? `<p class="muted source-url">${e(t("現在の画像の出典：{url}", { url: item.image.sourceUrl }))}</p>` : ""}`;
-  } else if (modal.kind === "reset-comparisons") {
-    title = t("比較をリセット");
-    body = `<p>${e(t("「{name}」の比較を最初からやり直しますか？", { name: listName ?? "" }))}</p><p>${t("比較履歴・評価・比較回数・順位ほぼ確定の判定履歴を初期化します。この操作は元に戻せません。")}</p><p class="muted">${t("リスト名・項目・タグ・画像は残ります。順位は登録順に戻ります。")}</p><div class="form-actions"><button class="danger" data-action="confirm-reset-comparisons"${disabled(s)}>${t("リセットする")}</button><button class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
-  } else if (modal.kind === "delete-list") {
-    title = t("リストを削除しますか？");
-    body = `<p id="delete-list-target">${e(t("「{name}」を削除します。", { name: listName ?? "" }))}</p>
-      <p id="delete-list-warning" class="muted">${t("このリストの項目と比較履歴も削除されます。")}</p>
-      <div class="form-actions list-delete-actions">
-        <button class="secondary" data-action="close-modal" autofocus${disabled(s)}>No</button>
-        <button class="danger" data-action="confirm-delete"${disabled(s)}>Yes</button>
-      </div>`;
-  } else if (modal.kind === "delete-item") {
-    title = t("項目を削除");
-    body = `<p>${e(t("「{name}」を削除しますか？", { name: item?.name ?? "" }))}</p><p class="muted">${t("比較とランキングから除外します。他の項目の評価は維持されます。")}</p><div class="form-actions"><button class="danger" data-action="confirm-delete"${disabled(s)}>${t("削除する")}</button><button class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
-  } else {
+  } else if (
+    modal.kind === "create-list" ||
+    modal.kind === "rename-item" ||
+    modal.kind === "rename-list"
+  ) {
     title = modal.kind === "create-list" ? t("新しいリスト") : t("名前を変更");
-    body = `<form data-form="save-name"><label for="name-input">${modal.kind === "rename-item" ? t("項目名") : t("リスト名")}</label><input id="name-input" data-draft="name" data-focus="name" value="${e(s.drafts.name)}" placeholder="${t("例：好きなゲーム")}" required autofocus${disabled(s)} /><div class="form-actions"><button type="submit"${disabled(s)}>${modal.kind === "create-list" ? t("作成") : t("保存")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div></form>`;
+    body = `<form data-form="save-name"><label for="name-input">${modal.kind === "rename-item" ? t("項目名") : t("リスト名")}</label><input id="name-input" data-draft="name" data-focus="name" value="${e(s.drafts.name)}" placeholder="${t("例：好きなゲーム")}" required autofocus${disabled(s)} />${formActions(s, modal.kind === "create-list" ? t("作成") : t("保存"))}</form>`;
+  } else {
+    // Plain confirmations are mounted by gui.confirm outside the rendered workspace.
+    return "";
   }
-  return `<dialog id="app-dialog" class="gui-dialog ${modal.kind === "image" || modal.kind === "tags" ? "wide" : ""}" aria-labelledby="dialog-title"${modal.kind === "delete-list" ? ' aria-describedby="delete-list-target delete-list-warning"' : ""} aria-busy="${s.busy}"><div class="dialog-heading"><h2 id="dialog-title">${e(title)}</h2><button class="gui-button gui-icon gui-close" data-action="close-modal" aria-label="${t("閉じる")}"${s.readPending === "image" ? "" : disabled(s)}>×</button></div>${s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${body}</dialog>`;
+  const editor = modal.kind === "image" || modal.kind === "tags";
+  const close = editor
+    ? `<button class="gui-button gui-icon gui-close" data-action="close-modal" aria-label="${t("閉じる")}"${s.readPending === "image" ? "" : disabled(s)}>×</button>`
+    : "";
+  return `<dialog id="app-dialog" class="gui-dialog${editor ? " wide" : ""}" aria-labelledby="dialog-title" aria-busy="${s.busy}"><div class="dialog-heading"><h2 id="dialog-title">${e(title)}</h2>${close}</div>${s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${body}</dialog>`;
 }
 export function mountHints(root: HTMLElement): void {
   for (const hint of root.querySelectorAll<HTMLElement>("[data-help]")) {

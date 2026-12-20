@@ -62,7 +62,6 @@ export type AppState = {
   reportFormat: ReportFormat;
   tagDraft: string;
   tagEditingId: number | null;
-  tagDeletingId: number | null;
   settings: SearchSettings | null;
   checkedProviders: SearchProvider[];
   testingProviders: SearchProvider[];
@@ -225,7 +224,6 @@ export class AppController {
     reportFormat: "pdf",
     tagDraft: "",
     tagEditingId: null,
-    tagDeletingId: null,
     settings: null,
     checkedProviders: [],
     testingProviders: [],
@@ -645,7 +643,6 @@ export class AppController {
     this.state.reportFormat = "pdf";
     this.state.tagDraft = "";
     this.state.tagEditingId = null;
-    this.state.tagDeletingId = null;
     const item =
       "itemId" in modal
         ? this.state.active?.items.find((entry) => entry.id === modal.itemId)
@@ -710,7 +707,6 @@ export class AppController {
       this.state.modal = null;
       this.state.tagDraft = "";
       this.state.tagEditingId = null;
-      this.state.tagDeletingId = null;
     }
     this.updateListSummary(list);
   }
@@ -724,18 +720,7 @@ export class AppController {
     if (this.state.modal?.kind !== "tags" || this.state.busy) return;
     const tag = this.state.active?.tags.find((entry) => entry.id === tagId);
     this.state.tagEditingId = tag?.id ?? null;
-    this.state.tagDeletingId = null;
     this.state.tagDraft = tag?.name ?? "";
-    this.state.error = "";
-    this.changed();
-  }
-
-  deleteTagPrompt(tagId: number | null): void {
-    if (this.state.modal?.kind !== "tags" || this.state.busy) return;
-    this.state.tagDeletingId = this.state.active?.tags.some((tag) => tag.id === tagId)
-      ? tagId
-      : null;
-    this.state.tagEditingId = null;
     this.state.error = "";
     this.changed();
   }
@@ -773,16 +758,19 @@ export class AppController {
     });
   }
 
-  async confirmTagDelete(): Promise<void> {
+  async confirmTagDelete(tagId: number): Promise<void> {
     const list = this.state.active;
-    const tagId = this.state.tagDeletingId;
-    if (!list || this.state.modal?.kind !== "tags" || tagId === null) return;
+    if (!list || this.state.modal?.kind !== "tags" || !list.tags.some((tag) => tag.id === tagId))
+      return;
     await this.perform(async () => {
       const result = await this.api
         .deleteTag(list.id, tagId)
         .catch((error: unknown) => this.handleTagError(list.id, error));
       this.acceptCommittedList(result);
-      this.state.tagDeletingId = null;
+      if (this.state.tagEditingId === tagId) {
+        this.state.tagEditingId = null;
+        this.state.tagDraft = "";
+      }
     });
   }
 
@@ -848,7 +836,6 @@ export class AppController {
       this.state.drafts.query = "";
       this.state.tagDraft = "";
       this.state.tagEditingId = null;
-      this.state.tagDeletingId = null;
       this.state.candidates = [];
       this.state.searched = false;
       this.state.view = "items";
@@ -1170,7 +1157,6 @@ export class AppController {
     if (message === "タグが見つかりません。") {
       this.state.tagDraft = "";
       this.state.tagEditingId = null;
-      this.state.tagDeletingId = null;
     }
     const current = await this.api
       .getList(listId)

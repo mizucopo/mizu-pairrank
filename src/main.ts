@@ -15,7 +15,7 @@ import type { AppState, Modal } from "./lib/controller.js";
 import type { AppApi, SearchProvider } from "./lib/types.js";
 import { startUpdater } from "./lib/updater.js";
 import { mountGui } from "./lib/tauri-gui.js";
-import { mountHints, renderApp, settingsView } from "./lib/view.js";
+import { destructiveConfirmation, mountHints, renderApp, settingsView } from "./lib/view.js";
 
 function draftField(value: string | undefined): value is keyof AppState["drafts"] {
   return (
@@ -116,8 +116,55 @@ export function mountApp(
   } | null = null;
   let renderedListId: number | null = null;
   let renderedModal: Modal = null;
-  let dialogWasOpen = false;
+  let prompt: HTMLDialogElement | null = null;
+  let tagConfirmation: HTMLDialogElement | undefined;
   let restoreModalFocus = false;
+
+  function syncPrompt(): void {
+    const state = controller.state;
+    const modal = state.modal;
+    if (prompt && renderedModal === modal) return;
+    prompt?.close();
+    prompt = null;
+    if (!modal || state.busy) return;
+
+    const confirmation = destructiveConfirmation(state);
+    if (confirmation) {
+      prompt = gui.confirm({
+        ...confirmation,
+        danger: true,
+        onConfirm() {
+          if (state.modal !== modal) return;
+          prompt = null;
+          if (modal.kind === "reset-comparisons") void controller.resetComparisons();
+          else void controller.confirmDelete();
+        },
+      });
+      if (state.error) {
+        const error = document.createElement("p");
+        error.className = "error";
+        error.setAttribute("role", "alert");
+        error.textContent = state.error;
+        prompt.querySelector("footer")!.before(error);
+      }
+    } else if (modal.kind === "bulk-image" && state.bulkRun) {
+      prompt = gui.notify({
+        title: t("未登録画像を一括登録"),
+        message: [state.notice, state.error].filter(Boolean).join(" "),
+      });
+    } else return;
+
+    const dialog = prompt;
+    // The shared component closes before onConfirm. Only a dismissal of the
+    // current dialog should cancel the controller's pending operation.
+    dialog.addEventListener("close", () => {
+      queueMicrotask(() => {
+        if (prompt !== dialog) return;
+        prompt = null;
+        controller.closeModal();
+      });
+    });
+  }
   function buttonKey(button: HTMLButtonElement): string {
     // Keep focus when one logical control changes action after an async read.
     if (button.dataset.focus) return JSON.stringify(["focus", button.dataset.focus]);
@@ -179,6 +226,12 @@ export function mountApp(
     await controller.openModal(modal);
   }
   function render(): void {
+    // A late settings update must not mount a fresh editor above its confirmation.
+    if (tagConfirmation?.open) {
+      if (renderedModal === controller.state.modal) return;
+      tagConfirmation.close();
+    }
+    tagConfirmation = undefined;
     document.documentElement.lang = getLocale();
     const lists = root.querySelector<HTMLElement>(".lists");
     const listScroll = { top: lists?.scrollTop ?? 0, left: lists?.scrollLeft ?? 0 };
@@ -244,17 +297,18 @@ export function mountApp(
         ? selected
         : "";
     }
+    syncPrompt();
+    if (renderedModal && !controller.state.modal) restoreModalFocus = true;
     renderedListId = controller.state.active?.id ?? null;
     renderedModal = controller.state.modal;
     const dialog = surface.querySelector("dialog");
-    if (dialogWasOpen && !dialog) restoreModalFocus = true;
-    dialogWasOpen = Boolean(dialog);
+    if (prompt) {
+      pendingButtonFocus = null;
+      pendingFieldFocus = null;
+    }
     if (dialog instanceof HTMLDialogElement) {
       if (pendingButtonFocus?.modal !== renderedModal) pendingButtonFocus = null;
       dialog.showModal();
-      if (renderedModal?.kind === "delete-list") {
-        dialog.querySelector<HTMLButtonElement>("[autofocus]")?.focus();
-      }
       dialog.addEventListener("cancel", (event) => {
         event.preventDefault();
         controller.closeModal();
@@ -290,7 +344,7 @@ export function mountApp(
       pendingButtonFocus = null;
     }
     // Rendering replaces the clicked button. Keep shortcut events inside the app.
-    if (!dialog && !panel.open && !root.contains(document.activeElement)) {
+    if (!dialog && !prompt && !panel.open && !root.contains(document.activeElement)) {
       root.focus({ preventScroll: true });
     }
     const renderedLists = root.querySelector<HTMLElement>(".lists");
@@ -521,9 +575,6 @@ export function mountApp(
       case "confirm-import":
         void controller.importList();
         break;
-      case "confirm-reset-comparisons":
-        void controller.resetComparisons();
-        break;
       case "rename-item":
         void openModal({ kind: "rename-item", itemId: id }, button);
         break;
@@ -555,27 +606,24 @@ export function mountApp(
         }
         break;
       }
-      case "delete-tag":
-        controller.deleteTagPrompt(id);
-        if (controller.state.tagDeletingId === id) {
-          root
-            .querySelector<HTMLButtonElement>('[data-action="confirm-tag-delete"]')
-            ?.focus({ preventScroll: true });
-        }
-        break;
-      case "cancel-tag-delete": {
-        const tagId = controller.state.tagDeletingId;
-        controller.deleteTagPrompt(null);
-        if (tagId !== null) {
-          root
-            .querySelector<HTMLButtonElement>(`[data-action="delete-tag"][data-id="${tagId}"]`)
-            ?.focus({ preventScroll: true });
-        }
+      case "delete-tag": {
+        const { active, modal } = controller.state;
+        const tag = active?.tags.find((entry) => entry.id === id);
+        if (!tag || modal?.kind !== "tags") break;
+        pendingButtonFocus = null;
+        // WebKit does not focus buttons on pointer clicks. Keep the editor
+        // mounted so cancelling also preserves the draft and scroll position.
+        button.focus({ preventScroll: true });
+        tagConfirmation = gui.confirm({
+          title: t("「{name}」を削除しますか？項目からも外れます。", { name: tag.name }),
+          confirmLabel: t("削除する"),
+          danger: true,
+          onConfirm() {
+            if (controller.state.modal === modal) void controller.confirmTagDelete(id);
+          },
+        });
         break;
       }
-      case "confirm-tag-delete":
-        void controller.confirmTagDelete();
-        break;
       case "bulk-images":
         modalOpener = rememberButton(button);
         restoreModalFocus = false;
@@ -592,9 +640,6 @@ export function mountApp(
         break;
       case "close-modal":
         controller.closeModal();
-        break;
-      case "confirm-delete":
-        void controller.confirmDelete();
         break;
       case "local-image":
         void controller.changeImage("local");

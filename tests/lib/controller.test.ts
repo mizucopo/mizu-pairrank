@@ -1239,15 +1239,13 @@ describe("tag management", () => {
       await controller.openModal({ kind: "tags", itemId: 11 });
       api.getList.mockResolvedValueOnce(refreshed);
       if (action === "delete") {
-        controller.deleteTagPrompt(3);
         api.deleteTag.mockRejectedValueOnce(new Error("タグが見つかりません。"));
-        await controller.confirmTagDelete();
+        await controller.confirmTagDelete(3);
       } else {
         api.setItemTag.mockRejectedValueOnce(new Error("タグが見つかりません。"));
         await controller.toggleItemTag(3, true);
       }
       expect(controller.state.active).toEqual(refreshed);
-      expect(controller.state.tagDeletingId).toBeNull();
       expect(controller.state.error).toBe("タグが見つかりません。");
     }
   });
@@ -1301,14 +1299,13 @@ describe("tag management", () => {
     await controller.saveTag();
     expect(api.renameTag).toHaveBeenCalledExactlyOnceWith(1, 3, "新しい");
     expect(controller.state.selectedTagIds).toEqual([3, 4]);
-    controller.deleteTagPrompt(3);
     const deleted = {
       ...renamed,
       tags: renamed.tags.filter((tag) => tag.id !== 3),
       items: renamed.items.map((item) => ({ ...item, tagIds: [4] })),
     };
     api.deleteTag.mockResolvedValueOnce(deleted);
-    await controller.confirmTagDelete();
+    await controller.confirmTagDelete(3);
     expect(api.deleteTag).toHaveBeenCalledExactlyOnceWith(1, 3);
     expect(controller.state.selectedTagIds).toEqual([4]);
   });

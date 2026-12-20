@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import * as tauriGui from "../src/lib/tauri-gui.js";
 import * as updater from "../src/lib/updater.js";
 import { mountApp } from "../src/main.js";
 import { initializeLanguage, languageStorageKey } from "../src/lib/i18n.js";
@@ -127,7 +128,12 @@ function setup(
   } satisfies AppApi;
   const root = document.createElement("div");
   document.body.append(root);
+  // Each app owns a window-level Escape handler, including in happy-dom.
+  const mount = vi.spyOn(tauriGui, "mountGui");
   const controller = mountApp(root, api, assetUrl);
+  const gui = mount.mock.results[0]!.value;
+  mount.mockRestore();
+  onTestFinished(() => gui.dispose());
   return { root, controller, api, state, pair };
 }
 
@@ -154,6 +160,44 @@ function button(root: HTMLElement, selector: string): HTMLButtonElement {
 }
 
 const listRow = '[data-action="select-list"][data-id="1"]';
+
+function promptDialog(kind: "confirm" | "notice" = "confirm"): HTMLDialogElement {
+  const dialogs = document.querySelectorAll<HTMLDialogElement>(`dialog.gui-${kind}[open]`);
+  expect(dialogs).toHaveLength(1);
+  expect(dialogs[0]!.querySelector(".gui-close")).toBeNull();
+  return dialogs[0]!;
+}
+
+// happy-dom opens dialogs without applying the button's autofocus property
+// or restoring focus when they close. Reproduce those native steps.
+beforeEach(() => {
+  const { showModal } = HTMLDialogElement.prototype;
+  const show = vi.spyOn(HTMLDialogElement.prototype, "showModal").mockImplementation(function (
+    this: HTMLDialogElement,
+  ) {
+    const opener = document.activeElement;
+    showModal.call(this);
+    const initial = [...this.querySelectorAll("button")].find((b) => b.autofocus);
+    if (!initial) return;
+    initial.focus();
+    if (opener instanceof HTMLElement)
+      this.addEventListener("close", () => opener.focus(), { once: true });
+  });
+  return () => show.mockRestore();
+});
+
+async function escapePrompt(dialog: HTMLDialogElement): Promise<void> {
+  const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+  const background = vi.fn();
+  document.addEventListener("keydown", background);
+  button(dialog, ".gui-actions button:first-child").dispatchEvent(event);
+  document.removeEventListener("keydown", background);
+  document.dispatchEvent(new KeyboardEvent("keyup", { key: "Escape", bubbles: true }));
+  expect(event.defaultPrevented).toBe(true);
+  expect(background).not.toHaveBeenCalled();
+  expect(dialog.open).toBe(false);
+  await Promise.resolve();
+}
 
 function openListActions(root: HTMLElement, row = listRow): void {
   const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
@@ -387,28 +431,34 @@ describe("desktop app interaction", () => {
     const { root, controller, api, state, other, row, expectUnchangedComparison } =
       await menuForOtherList();
     await click(root, controller, '[data-action="reset-comparisons"]');
-    expect(root.querySelector("dialog")?.textContent).toContain(other.name);
+    expect(promptDialog().textContent).toContain(other.name);
     api.resetComparisons.mockResolvedValueOnce({ ...state, id: other.id, name: other.name });
-    await click(root, controller, '[data-action="confirm-reset-comparisons"]');
+    await click(promptDialog(), controller, ".gui-danger");
     expect(api.resetComparisons).toHaveBeenCalledExactlyOnceWith(other.id);
     expect(button(root, row).textContent).toContain("0 回比較");
     expectUnchangedComparison();
   });
 
   it("focuses No and deletes only the right-clicked list after Yes", async () => {
+    loadStyles();
     const { root, controller, api, first, other, row, expectUnchangedComparison } =
       await menuForOtherList();
     const opener = '[data-action="delete-list"]';
     await click(root, controller, opener);
     for (const dismissal of ["No", "Escape"]) {
-      const cancel = button(root, 'dialog .form-actions [data-action="close-modal"]');
+      const dialog = promptDialog();
+      const cancel = button(dialog, ".gui-actions button:first-child");
+      expect(getComputedStyle(dialog.querySelector(".gui-actions")!).justifyContent).toBe(
+        "space-between",
+      );
+      expect(cancel.className.trim()).toBe("gui-button");
       expect(cancel.textContent).toBe("No");
       expect(document.activeElement).toBe(cancel);
-      expect(root.querySelector("dialog")?.textContent).toContain(other.name);
-      expect(root.querySelector("dialog")?.textContent).not.toContain(first.name);
-      expect(root.querySelector("dialog")?.textContent).toContain("項目と比較履歴も削除");
-      if (dismissal === "No") cancel.click();
-      else root.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
+      expect(dialog.textContent).toContain(other.name);
+      expect(dialog.textContent).not.toContain(first.name);
+      expect(dialog.textContent).toContain("項目と比較履歴も削除");
+      if (dismissal === "No") await click(dialog, controller, ".gui-actions button:first-child");
+      else await escapePrompt(dialog);
       expect(api.deleteList).not.toHaveBeenCalled();
       expect(controller.state.lists).toEqual([first, other]);
       expect(document.activeElement).toBe(button(root, row));
@@ -416,11 +466,67 @@ describe("desktop app interaction", () => {
       openListActions(root, row);
       await click(root, controller, opener);
     }
-    expect(button(root, '[data-action="confirm-delete"]').textContent).toBe("Yes");
-    await click(root, controller, '[data-action="confirm-delete"]');
+    expect(button(promptDialog(), ".gui-actions .gui-danger:last-child").textContent).toBe("Yes");
+    await click(promptDialog(), controller, ".gui-danger");
     expect(api.deleteList).toHaveBeenCalledExactlyOnceWith(other.id);
     expect(controller.state.lists).toEqual([first]);
     expectUnchangedComparison();
+  });
+
+  it("keeps destructive actions opt-in in English and treats the item name as text", async () => {
+    localStorage.setItem(languageStorageKey, "en");
+    const { root, controller, api, state } = setup();
+    state.items[0]!.name = "<img src=x onerror=alert(1)>";
+    await controller.initialize();
+    await click(root, controller, '[data-action="delete-item"][data-id="10"]');
+    const dialog = promptDialog();
+    expect(dialog.textContent).toContain(state.items[0]!.name);
+    expect(dialog.querySelector("img")).toBeNull();
+    expect(button(dialog, ".gui-actions button:first-child").textContent).toBe("Cancel");
+    expect(button(dialog, ".gui-danger").textContent).toBe("Delete");
+    await escapePrompt(dialog);
+    expect(api.deleteItem).not.toHaveBeenCalled();
+    expect(controller.state.modal).toBeNull();
+    openListActions(root);
+    await click(root, controller, '[data-action="delete-list"]');
+    expect(promptDialog().getAttribute("aria-label")).toBe("Delete this list?");
+    expect([...promptDialog().querySelectorAll("button")].map((b) => b.textContent)).toEqual([
+      "No",
+      "Yes",
+    ]);
+  });
+
+  it.each(["OK", "Escape"])("dismisses only the bulk result with %s", async (dismissal) => {
+    loadStyles();
+    const { root, controller, api } = setup();
+    await controller.initialize();
+    api.searchSettings.mockResolvedValueOnce({
+      ...openAiSettings,
+      verifiedProviders: ["brave"],
+      braveConfigured: true,
+      defaultProvider: "brave",
+    });
+    await controller.navigate("settings");
+    await controller.navigate("items");
+    controller.setItemFilters("りん", true);
+    await click(root, controller, '[data-action="bulk-images"]');
+    await click(root, controller, '[data-action="start-bulk-images"]');
+    const dialog = promptDialog("notice");
+    expect(dialog.querySelectorAll("button")).toHaveLength(1);
+    expect(dialog.textContent).toContain("2 / 2");
+    const ok = button(dialog, ".gui-actions button");
+    expect(ok.textContent).toBe("OK");
+    expect(document.activeElement).toBe(ok);
+    expect(ok.className.trim()).toBe("gui-button");
+    expect(getComputedStyle(ok.parentElement!).justifyContent).toBe("center");
+    if (dismissal === "OK") await click(dialog, controller, ".gui-actions button:first-child");
+    else await escapePrompt(dialog);
+    expect(controller.state.modal).toBeNull();
+    expect(controller.state.view).toBe("items");
+    expect(controller.state.itemNameQuery).toBe("りん");
+    expect(controller.state.itemsMissingImagesOnly).toBe(true);
+    expect(document.activeElement).toBe(button(root, '[data-action="bulk-images"]'));
+    expect(api.autoRegisterImage).toHaveBeenCalledTimes(2);
   });
 
   it("closes a stale confirmation when another window already deleted the right-clicked list", async () => {
@@ -429,7 +535,7 @@ describe("desktop app interaction", () => {
     await click(root, controller, '[data-action="delete-list"]');
     api.deleteList.mockRejectedValueOnce("リストが見つかりません。");
     api.listSummaries.mockResolvedValueOnce([first]);
-    await click(root, controller, '[data-action="confirm-delete"]');
+    await click(promptDialog(), controller, ".gui-danger");
     await controller.confirmDelete();
     expect(api.deleteList).toHaveBeenCalledExactlyOnceWith(other.id);
     expect(root.querySelector('[role="alert"]')?.textContent).toContain("リストが見つかりません");
@@ -569,16 +675,15 @@ describe("desktop app interaction", () => {
       openListActions(root);
       button(root, '[data-action="reset-comparisons"]').focus();
       await click(root, controller, '[data-action="reset-comparisons"]');
-      const warning = root.querySelector("dialog")?.textContent;
+      const warning = promptDialog().textContent;
       expect(warning).toContain(state.name);
       expect(warning).toContain("比較履歴・評価・比較回数");
       expect(warning).toContain("元に戻せません");
       expect(warning).toContain("項目・タグ・画像は残ります");
       root.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true }));
       expect(api.answer).not.toHaveBeenCalled();
-      if (dismissal === "Escape")
-        root.querySelector("dialog")?.dispatchEvent(new Event("cancel", { cancelable: true }));
-      else await click(root, controller, 'dialog .form-actions [data-action="close-modal"]');
+      if (dismissal === "Escape") await escapePrompt(promptDialog());
+      else await click(promptDialog(), controller, ".gui-actions button:first-child");
       expect(api.resetComparisons).not.toHaveBeenCalled();
       expect(root.querySelector("dialog")).toBeNull();
       expect(document.activeElement).toBe(button(root, listRow));
@@ -609,7 +714,7 @@ describe("desktop app interaction", () => {
     expect(root.querySelector(".converged-banner")).not.toBeNull();
     openListActions(root);
     await click(root, controller, '[data-action="reset-comparisons"]');
-    await click(root, controller, '[data-action="confirm-reset-comparisons"]');
+    await click(promptDialog(), controller, ".gui-danger");
     expect(api.resetComparisons).toHaveBeenCalledExactlyOnceWith(state.id);
     expect(root.querySelector("dialog, .converged-banner")).toBeNull();
     expect(root.querySelector(".page-header")?.textContent).toContain("0 回の比較");
@@ -1598,7 +1703,7 @@ describe("desktop app interaction", () => {
     expect(api.autoRegisterImage).toHaveBeenCalledExactlyOnceWith(1, 11, "brave");
     expect(controller.state.active).toEqual(updated);
     expect(root.textContent).toContain("1 件を登録、0 件を見送り");
-    await click(root, controller, '[data-action="close-modal"]');
+    await click(promptDialog("notice"), controller, ".gui-actions button:first-child");
     expect(root.textContent).toContain("1 件を登録、0 件を見送り");
   });
 
@@ -1623,7 +1728,9 @@ describe("desktop app interaction", () => {
     await vi.waitFor(() => expect(api.autoRegisterImage).toHaveBeenCalledOnce());
     await controller.runBulkImages();
     expect(api.autoRegisterImage).toHaveBeenCalledOnce();
-    expect(button(root, '[data-action="close-modal"]').disabled).toBe(true);
+    expect(root.querySelector('[data-action="close-modal"]')).toBeNull();
+    root.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
+    expect(controller.state.bulkRun?.running).toBe(true);
     button(root, '[data-action="stop-bulk-images"]').click();
     expect(controller.state.bulkRun?.stopping).toBe(true);
     finish("registered");
@@ -1659,8 +1766,8 @@ describe("desktop app interaction", () => {
     expect(api.autoRegisterImage).toHaveBeenCalledTimes(2);
     expect(controller.state.bulkRun).toMatchObject({ done: 1, registered: 1 });
     expect(root.textContent).toContain("1 件を登録、0 件を見送り");
-    expect(root.textContent).toContain("API利用上限");
-    await click(root, controller, '[data-action="close-modal"]');
+    expect(promptDialog("notice").textContent).toContain("API利用上限");
+    await click(promptDialog("notice"), controller, ".gui-actions button:first-child");
     expect(root.textContent).toContain("API利用上限");
   });
 
@@ -2191,8 +2298,30 @@ describe("desktop app interaction", () => {
   });
 
   it.each([
-    ['[data-action="delete-item"][data-id="10"]', '[data-action="confirm-delete"]', "deleteItem"],
-    ['[data-action="delete-list"]', '[data-action="confirm-delete"]', "deleteList"],
+    ['[data-action="delete-item"][data-id="10"]', "deleteItem", "キャンセル"],
+    ['[data-action="delete-list"]', "deleteList", "No"],
+    ['[data-action="reset-comparisons"]', "resetComparisons", "キャンセル"],
+  ] as const)("reopens %s safely when %s fails", async (opener, method, dismiss) => {
+    const { root, controller, api } = setup();
+    await controller.initialize();
+    if (method !== "deleteItem") openListActions(root);
+    await click(root, controller, opener);
+    const modal = controller.state.modal;
+    api[method].mockRejectedValueOnce(new Error("操作に失敗しました"));
+    button(promptDialog(), ".gui-danger").focus();
+    await click(promptDialog(), controller, ".gui-danger");
+    expect(controller.state.modal).toBe(modal);
+    const retry = promptDialog();
+    expect(retry.querySelector('[role="alert"]')?.textContent).toBe("操作に失敗しました");
+    const cancel = button(retry, ".gui-actions button:first-child");
+    expect(cancel.textContent).toBe(dismiss);
+    expect(document.activeElement).toBe(cancel);
+    await escapePrompt(retry);
+    expect(api[method]).toHaveBeenCalledOnce();
+    expect(controller.state.modal).toBeNull();
+  });
+
+  it.each([
     ['[data-action="image"][data-id="10"]', '[data-action="no-image"]', "removeImage"],
     ['[data-action="image"][data-id="10"]', '[data-action="local-image"]', "setLocalImage"],
     [
@@ -2215,7 +2344,6 @@ describe("desktop app interaction", () => {
       defaultProvider: "brave",
     });
     await controller.initialize();
-    if (method === "deleteList") openListActions(root);
     await click(root, controller, opener);
     if (method === "searchImages")
       await click(root, controller, '[data-action="check-search-settings"]');
@@ -2240,10 +2368,10 @@ describe("desktop app interaction", () => {
     const { root, controller } = setup();
     await controller.initialize();
     await click(root, controller, '[data-action="delete-item"][data-id="10"]');
-    button(root, '[data-action="confirm-delete"]').focus();
+    button(promptDialog(), ".gui-danger").focus();
     await controller.openModal({ kind: "delete-item", itemId: 11 });
-    expect(root.querySelector("dialog")?.textContent).toContain("みかん");
-    expect(document.activeElement).not.toBe(button(root, '[data-action="confirm-delete"]'));
+    expect(promptDialog().textContent).toContain("みかん");
+    expect(document.activeElement).not.toBe(button(promptDialog(), ".gui-danger"));
   });
 
   it("shows whitespace-only name validation in the dialog and keeps the focused submit button", async () => {
@@ -2291,9 +2419,9 @@ describe("desktop app interaction", () => {
     const { root, controller, api, state } = setup();
     await controller.initialize();
     await click(root, controller, '[data-action="delete-item"][data-id="10"]');
-    expect(root.querySelector("dialog")?.textContent).toContain("りんご");
+    expect(promptDialog().textContent).toContain("りんご");
     expect(api.deleteItem).not.toHaveBeenCalled();
-    await click(root, controller, '[data-action="close-modal"]');
+    await click(promptDialog(), controller, ".gui-actions button:first-child");
     expect(root.querySelector("dialog")).toBeNull();
     expect(controller.state.active).toEqual(state);
     api.deleteItem.mockResolvedValue({
@@ -2301,7 +2429,7 @@ describe("desktop app interaction", () => {
       items: state.items.filter((item) => item.id !== 10),
     });
     await click(root, controller, '[data-action="delete-item"][data-id="10"]');
-    await click(root, controller, '[data-action="confirm-delete"]');
+    await click(promptDialog(), controller, ".gui-danger");
     expect(api.deleteItem).toHaveBeenCalledExactlyOnceWith(1, 10);
     expect(root.querySelector("dialog")).toBeNull();
     expect(root.querySelectorAll(".item-row")).toHaveLength(1);
@@ -2332,11 +2460,9 @@ describe("desktop app interaction", () => {
       } else if (completion === "image") {
         await click(root, controller, '[data-action="no-image"]');
       } else if (completion === "Escape") {
-        const dialog = root.querySelector("dialog");
-        if (!dialog) throw new Error("Missing deletion dialog");
-        dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+        await escapePrompt(promptDialog());
       } else {
-        await click(root, controller, '[data-action="close-modal"]');
+        await click(promptDialog(), controller, ".gui-actions button:first-child");
       }
       expect(root.querySelector("dialog")).toBeNull();
       expect(document.activeElement).toBe(button(root, fromMenu ? listRow : opener));
@@ -2363,7 +2489,7 @@ describe("desktop app interaction", () => {
         ]);
         api.getList.mockResolvedValueOnce(remaining);
       }
-      await click(root, controller, '[data-action="confirm-delete"]');
+      await click(promptDialog(), controller, ".gui-danger");
       expect(root.querySelector("dialog")).toBeNull();
       expect(document.activeElement).toBe(root);
     },
@@ -3196,13 +3322,12 @@ describe("desktop app interaction", () => {
       expect(names()).toEqual(["りんご", "みかん"]);
       await controller.navigate("items");
       await controller.openModal({ kind: "tags" });
-      controller.deleteTagPrompt(3);
       api.deleteTag.mockResolvedValueOnce({
         ...assigned,
         tags: assigned.tags.filter((tag) => tag.id !== 3),
         items: assigned.items.map((item) => ({ ...item, tagIds: [4] })),
       });
-      await controller.confirmTagDelete();
+      await controller.confirmTagDelete(3);
       controller.closeModal();
       await controller.navigate(view);
       expect(root.querySelector(filter(3))).toBeNull();
@@ -3324,8 +3449,8 @@ describe("desktop app interaction", () => {
     expect(root.querySelector<HTMLInputElement>("#tag-name")?.value).toBe("甘い");
     await click(root, controller, '[data-action="cancel-tag-edit"]');
     await click(root, controller, '[data-action="delete-tag"][data-id="1"]');
-    expect(root.querySelector('[data-action="confirm-tag-delete"]')).not.toBeNull();
-    await click(root, controller, '[data-action="cancel-tag-delete"]');
+    expect(button(promptDialog(), ".gui-danger").textContent).toBe("削除する");
+    await click(promptDialog(), controller, ".gui-actions button:first-child");
     const checkbox = root.querySelector<HTMLInputElement>('[data-tag-id="1"]');
     if (!checkbox) throw new Error("Missing tag checkbox");
     checkbox.checked = false;
@@ -3348,10 +3473,47 @@ describe("desktop app interaction", () => {
     expect(api.renameTag).toHaveBeenCalledExactlyOnceWith(1, 1, "赤い");
     await click(root, controller, '[data-action="delete-tag"][data-id="1"]');
     expect(api.deleteTag).not.toHaveBeenCalled();
-    expect(root.textContent).toContain("項目からも外れます");
-    await click(root, controller, '[data-action="confirm-tag-delete"]');
+    expect(promptDialog().textContent).toContain("項目からも外れます");
+    await click(promptDialog(), controller, ".gui-danger");
     expect(api.deleteTag).toHaveBeenCalledExactlyOnceWith(1, 1);
     expect(root.textContent).toContain("タグはまだありません。");
+  });
+
+  it("keeps a tag deletion above the same editor when a connection test finishes", async () => {
+    const { root, controller, api, state } = setup();
+    state.tags = [{ id: 1, listId: 1, name: "甘い" }];
+    await controller.initialize();
+    api.searchSettings.mockResolvedValueOnce({
+      ...openAiSettings,
+      braveConfigured: true,
+      defaultProvider: "brave",
+    });
+    await controller.navigate("settings");
+    let finish!: () => void;
+    api.testSearchConnection.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const pending = controller.testSearchConnection("brave");
+    controller.closeSettings();
+    await click(root, controller, '[data-action="manage-tags"]');
+    await click(root, controller, '[data-action="edit-tag"]');
+    const editor = root.querySelector("dialog")!;
+    const input = editor.querySelector<HTMLInputElement>("#tag-name")!;
+    input.value = "入力中";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await click(root, controller, '[data-action="delete-tag"]');
+    const confirmation = promptDialog();
+    finish();
+    await pending;
+    expect(root.querySelector("dialog")).toBe(editor);
+    expect(promptDialog()).toBe(confirmation);
+    await escapePrompt(confirmation);
+    expect(controller.state.tagEditingId).toBe(1);
+    expect(input.value).toBe("入力中");
+    expect(api.deleteTag).not.toHaveBeenCalled();
   });
 
   it.each(["item", "management"] as const)(
@@ -3369,9 +3531,12 @@ describe("desktop app interaction", () => {
       const deleteButton = button(root, '[data-action="delete-tag"][data-id="1"]');
       deleteButton.focus();
       deleteButton.click();
-      expect(root.querySelector(".tag-delete-confirm")?.textContent).toContain(longTagName);
-      expect(document.activeElement).toBe(button(root, '[data-action="confirm-tag-delete"]'));
-      button(root, '[data-action="cancel-tag-delete"]').click();
+      expect(promptDialog().textContent).toContain(longTagName);
+      expect(button(promptDialog(), ".gui-actions button:first-child").textContent).toBe(
+        "キャンセル",
+      );
+      await escapePrompt(promptDialog());
+      expect(root.querySelector("dialog[open]")).not.toBeNull();
       expect(document.activeElement).toBe(button(root, '[data-action="delete-tag"][data-id="1"]'));
     },
   );
@@ -3487,14 +3652,14 @@ describe("desktop app interaction", () => {
       expect(root.querySelector<HTMLElement>(".tag-editor-list")?.[axis]).toBe(650);
       await click(root, controller, '[data-action="delete-tag"][data-id="16"]');
       expect(root.querySelector<HTMLElement>(".tag-editor-list")?.[axis]).toBe(650);
-      await click(root, controller, '[data-action="cancel-tag-delete"]');
+      await click(promptDialog(), controller, ".gui-actions button:first-child");
       expect(root.querySelector<HTMLElement>(".tag-editor-list")?.[axis]).toBe(650);
       api.deleteTag.mockImplementationOnce(async (_listId, tagId) => {
         state.tags = state.tags.filter((tag) => tag.id !== tagId);
         return state;
       });
       await click(root, controller, '[data-action="delete-tag"][data-id="16"]');
-      await click(root, controller, '[data-action="confirm-tag-delete"]');
+      await click(promptDialog(), controller, ".gui-danger");
       expect(root.querySelector<HTMLElement>(".tag-editor-list")?.[axis]).toBe(650);
     },
   );
@@ -4325,7 +4490,7 @@ describe("item display filters", () => {
     query(root, "バナナ");
     api.deleteItem.mockResolvedValue({ ...renamed, items: [renamed.items[0]!] });
     await click(root, controller, '[data-action="delete-item"]');
-    await click(root, controller, '[data-action="confirm-delete"]');
+    await click(promptDialog(), controller, ".gui-danger");
     expect(api.deleteItem).toHaveBeenCalledWith(1, 11);
     expect(names(root)).toEqual([]);
   });
@@ -4352,7 +4517,7 @@ describe("item display filters", () => {
       [1, 10, "brave"],
       [1, 11, "brave"],
     ]);
-    await click(root, controller, '[data-action="close-modal"]');
+    await click(promptDialog("notice"), controller, ".gui-actions button:first-child");
     await controller.navigate("compare");
     expect(api.nextPair).toHaveBeenCalled();
     expect(root.querySelectorAll(".pair-card")).toHaveLength(2);
