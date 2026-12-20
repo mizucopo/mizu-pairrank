@@ -4,7 +4,6 @@ export const messagesEn: Record<string, string> = {
   "スキップするバージョンを保存できませんでした。": "Could not save the version to skip.",
   "設定を保存できませんでした。入力内容と資格情報ストアを確認してください。":
     "Could not save settings. Check your input and credential store.",
-  保存済みの設定を読み込む: "Load saved settings",
   "検索設定でキーや接続を設定し、疎通テストを実行してください。":
     "Configure a key or account in search settings and test the connection.",
   "疎通テストに成功した検索元を選択してください。":
@@ -21,6 +20,7 @@ export const messagesEn: Record<string, string> = {
   "新しいリストとしてインポートしました。": "Imported as a new list.",
   "名前を入力してください。": "Enter a name.",
   "項目名を入力してください。": "Enter an item name.",
+  "「{name}」の比較をリセットしました。": "Comparisons reset for “{name}”.",
   "比較をリセットしました。「比較する」からやり直せます。":
     "Comparisons reset. Select Compare to start again.",
   "順位ほぼ確定。比較を続けることもできます。":
@@ -72,8 +72,6 @@ export const messagesEn: Record<string, string> = {
     "Sorted by estimated rating, with ties in registration order. Filtered ranks are recalculated for the displayed items.",
   "リスト全体の評価の最高値から最低値までを5等分。各 Tier は左ほど上位です。全項目が同じ評価のときは C に表示します。":
     "The full rating range is divided into five equal tiers. Items rank higher toward the left. All items appear in C when ratings are equal.",
-  "リスト全体の評価の最高値から最低値までを5等分。全項目が同じ評価のときは C に表示します。":
-    "The full rating range is divided into five equal tiers. All items appear in C when ratings are equal.",
   "選択したタグをすべて持つ項目はありません。": "No items have all the selected tags.",
   "項目はありません。": "No items.",
   "評価と「順位ほぼ確定」の判定は、タグの表示に関係なくリスト全体で行います。":

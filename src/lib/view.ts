@@ -28,7 +28,7 @@ const providerNames: Record<SearchProvider, string> = {
 };
 
 function loadSettingsButton(s: AppState): string {
-  return `<button type="button" class="text-button" data-action="check-search-settings" aria-describedby="credential-notice"${s.busy || s.testingProviders.length ? " disabled" : ""}>${t("保存済みの設定を読み込む")}</button>`;
+  return `<button type="button" class="text-button" data-action="check-search-settings" aria-describedby="credential-notice"${s.busy || s.testingProviders.length ? " disabled" : ""}>${t("設定を読み込む")}</button>`;
 }
 function credentialAccess(s: AppState, showButton = false): string {
   const inaccessible = (Object.keys(s.settings?.errors ?? {}) as SearchProvider[])
@@ -45,7 +45,7 @@ function picture(item: Item, assetUrl: (path: string) => string, large = false):
 }
 function sidebar(s: AppState): string {
   const navigationDisabled = s.readPending === "settings" ? "" : disabled(s);
-  return `<aside class="sidebar"><div class="sidebar-heading"><h2>${t("マイリスト")}</h2><span>${s.lists.length}</span></div><nav class="lists" aria-label="${t("リスト")}">${s.lists.map((list) => `<button class="list-link${list.id === s.active?.id ? " selected" : ""}" data-action="select-list" data-id="${list.id}"${navigationDisabled} ${list.id === s.active?.id ? 'aria-current="true"' : ""}><span class="list-name">${e(list.name)}</span><small>${t("{count} 項目", { count: list.itemCount })}<span>${list.converged ? t("ほぼ確定 ✓") : t("{count} 回比較", { count: list.comparisonCount })}</span></small></button>`).join("")}</nav><div class="sidebar-actions"><button class="new-list" data-action="create-list"${navigationDisabled}>${t("＋ リストを作成")}</button><button class="new-list secondary" data-action="import-list"${navigationDisabled}>${t("リストをインポート")}</button></div></aside>`;
+  return `<aside class="sidebar"><div class="sidebar-heading"><h2>${t("マイリスト")}</h2><span>${s.lists.length}</span></div><nav class="lists" aria-label="${t("リスト")}">${s.lists.map((list) => `<button class="list-link${list.id === s.active?.id ? " selected" : ""}" data-action="select-list" data-id="${list.id}" aria-haspopup="menu" aria-expanded="false" aria-controls="list-actions" aria-keyshortcuts="Shift+F10"${navigationDisabled} ${list.id === s.active?.id ? 'aria-current="true"' : ""}><span class="list-name">${e(list.name)}</span><small>${t("{count} 項目", { count: list.itemCount })}<span>${list.converged ? t("ほぼ確定 ✓") : t("{count} 回比較", { count: list.comparisonCount })}</span></small></button>`).join("")}</nav><div class="sidebar-actions"><button class="new-list" data-action="create-list"${navigationDisabled}>${t("＋ リストを作成")}</button><button class="new-list secondary" data-action="import-list"${navigationDisabled}>${t("リストをインポート")}</button></div></aside>`;
 }
 function progress(s: AppState): string {
   const list = s.active;
@@ -54,16 +54,13 @@ function progress(s: AppState): string {
   return `<details class="progress-details"><summary>${c.converged ? t("✓ 順位ほぼ確定") : t("◌ 順位を整理中")}<span>${t("{count} 回比較済み", { count: list.comparisonCount })}</span></summary><div class="progress-body"><p>${t("全項目の不確実性 σ が2.5以下になり、直近{count}回答で各項目の順位の動きが1位以内になると「順位ほぼ確定」です。", { count: c.requiredAnswers })}</p><div class="progress-numbers"><span>${t("最大 σ")} <strong>${number(c.maxSigma)}</strong> / 2.50</span><span>${t("順位の動き")} <strong>${c.maxRankSpan ?? "—"}</strong> ${t("/ 1位")}</span><span>${t("判定履歴")} <strong>${c.observedAnswers}</strong>${t(" / {count} 回", { count: c.requiredAnswers })}</span></div><progress aria-label="${t("終了判定に必要な履歴")}" max="${c.requiredAnswers}" value="${c.observedAnswers}"></progress></div></details>`;
 }
 function listActions(s: AppState): string {
-  return `<div class="header-actions">
-    <button class="gui-button gui-icon" data-action="list-actions" aria-label="${t("リスト操作")}" aria-expanded="false" aria-controls="list-actions"${disabled(s)}>…</button>
-    <div id="list-actions" hidden>
-      <button class="text-button" data-action="export-list"${disabled(s)}>${t("エクスポート")}</button>
-      <button class="text-button" data-action="duplicate-list"${disabled(s)}>${t("複製")}</button>
-      <button class="text-button" data-action="rename-list"${disabled(s)}>${t("名前を変更")}</button>
-      <hr />
-      <button class="text-button danger-text" data-action="reset-comparisons"${disabled(s)}>${t("比較をリセット")}</button>
-      <button class="text-button danger-text" data-action="delete-list"${disabled(s)}>${t("削除")}</button>
-    </div>
+  return `<div id="list-actions" role="menu" aria-label="${t("リスト操作")}" hidden>
+    <button role="menuitem" tabindex="-1" class="text-button" data-action="export-list"${disabled(s)}>${t("エクスポート")}</button>
+    <button role="menuitem" tabindex="-1" class="text-button" data-action="duplicate-list"${disabled(s)}>${t("複製")}</button>
+    <button role="menuitem" tabindex="-1" class="text-button" data-action="rename-list"${disabled(s)}>${t("名前を変更")}</button>
+    <hr />
+    <button role="menuitem" tabindex="-1" class="text-button danger-text" data-action="reset-comparisons"${disabled(s)}>${t("比較をリセット")}</button>
+    <button role="menuitem" tabindex="-1" class="text-button danger-text" data-action="delete-list"${disabled(s)}>${t("削除")}</button>
   </div>`;
 }
 function listHeader(s: AppState): string {
@@ -75,7 +72,7 @@ function listHeader(s: AppState): string {
     { view: "ranking", label: t("ランキング") },
     { view: "tier", label: t("Tier 表") },
   ];
-  return `<header class="page-header gui-header"><div><h1>${e(list.name)}</h1><p class="muted">${t("{items} 項目 · {comparisons} 回の比較", { items: list.items.length, comparisons: list.comparisonCount })}</p></div>${listActions(s)}</header><nav class="tabs" aria-label="${t("表示切り替え")}">${tabs.map(({ view, label }) => `<button data-view="${view}" class="${s.view === view ? "active" : ""}" ${s.view === view ? 'aria-current="page"' : ""}${disabled(s)} ${view === "compare" && list.items.length < 2 ? "disabled" : ""}>${label}</button>`).join("")}</nav>`;
+  return `<header class="page-header gui-header"><div><h1>${e(list.name)}</h1><p class="muted">${t("{items} 項目 · {comparisons} 回の比較", { items: list.items.length, comparisons: list.comparisonCount })}</p></div></header><nav class="tabs" aria-label="${t("表示切り替え")}">${tabs.map(({ view, label }) => `<button data-view="${view}" class="${s.view === view ? "active" : ""}" ${s.view === view ? 'aria-current="page"' : ""}${disabled(s)} ${view === "compare" && list.items.length < 2 ? "disabled" : ""}>${label}</button>`).join("")}</nav>`;
 }
 function itemsView(s: AppState, assetUrl: (path: string) => string): string {
   const list = s.active;
@@ -133,7 +130,11 @@ function comparisonView(s: AppState, assetUrl: (path: string) => string): string
 }
 function tagFilter(s: AppState): string {
   const tags = s.active?.tags ?? [];
-  return `<div class="tag-filter">${tags.length ? `<span class="muted">${t("タグで絞り込み")}</span><div class="tag-chips" role="group" aria-label="${t("表示するタグ")}">${tags.map((tag) => `<button type="button" class="tag-chip" data-action="toggle-tag" data-id="${tag.id}" data-focus="filter-tag-${tag.id}" aria-pressed="${s.selectedTagIds.includes(tag.id)}"${disabled(s)}>${e(tag.name)}</button>`).join("")}</div><span data-help="${t("選択したタグをすべて持つ項目を表示します。もう一度クリックすると解除できます。")}"></span>` : `<p class="muted">${t("タグはまだありません。")}</p>`}</div>`;
+  const help =
+    s.view === "ranking"
+      ? `<span data-help="${t("選択したタグをすべて持つ項目を表示します。もう一度クリックすると解除できます。")}"></span>`
+      : "";
+  return `<div class="tag-filter">${tags.length ? `<span class="muted">${t("タグで絞り込み")}</span><div class="tag-chips" role="group" aria-label="${t("表示するタグ")}">${tags.map((tag) => `<button type="button" class="tag-chip" data-action="toggle-tag" data-id="${tag.id}" data-focus="filter-tag-${tag.id}" aria-pressed="${s.selectedTagIds.includes(tag.id)}"${disabled(s)}>${e(tag.name)}</button>`).join("")}</div>${help}` : `<p class="muted">${t("タグはまだありません。")}</p>`}</div>`;
 }
 
 function rankingView(s: AppState, assetUrl: (path: string) => string): string {
@@ -151,7 +152,7 @@ function tierView(s: AppState, assetUrl: (path: string) => string): string {
     entries: row.entries.filter(({ item }) => matchesSelectedTags(item.tagIds, s.selectedTagIds)),
   }));
   const hasVisibleItems = rows.some((row) => row.entries.length > 0);
-  return `<section><div class="section-heading"><div><h2>${t("あなたの Tier 表")}</h2><p class="muted">${t("リスト全体の評価の最高値から最低値までを5等分。各 Tier は左ほど上位です。")}${list.items.length && allRows[3]?.entries.length === list.items.length ? t("全項目が同じ評価のときは C に表示します。") : ""}</p></div><button class="secondary" data-action="export-report"${disabled(s)}>${t("表を出力")}</button></div>${tagFilter(s)}${hasVisibleItems ? `<div class="tier-table" aria-label="${t("Tier 表")}">${rows.map(({ label, entries }) => `<section class="tier-row" aria-labelledby="tier-${label}"><h3 id="tier-${label}" class="tier-label">${label}</h3>${entries.length ? `<ol class="tier-items" role="list" tabindex="0" data-focus="tier-${label}" aria-label="${t("{tier} Tier の項目", { tier: label })}">${entries.map(({ item }) => `<li class="tier-card">${picture(item, assetUrl)}<span class="tier-name">${e(item.name)}</span></li>`).join("")}</ol>` : `<p class="tier-empty">${t("項目なし")}</p>`}</section>`).join("")}</div>` : s.selectedTagIds.length ? `<div class="empty compact"><p>${t("選択したタグをすべて持つ項目はありません。")}</p></div>` : `<div class="empty compact"><p>${t("項目を追加すると、ここに Tier 表が表示されます。")}</p></div>`}</section>${progress(s)}`;
+  return `<section><div class="section-heading"><div><h2>${t("あなたの Tier 表")}</h2><p class="muted">${t("リスト全体の評価の最高値から最低値までを5等分。各 Tier は左ほど上位です。")}${list.items.length && allRows[3]?.entries.length === list.items.length ? t("全項目が同じ評価のときは C に表示します。") : ""}</p></div><button class="secondary" data-action="export-report"${disabled(s)}>${t("表を出力")}</button></div>${tagFilter(s)}${hasVisibleItems ? `<div class="tier-table" aria-label="${t("Tier 表")}">${rows.map(({ label, entries }) => `<section class="tier-row" aria-labelledby="tier-${label}"><h3 id="tier-${label}" class="tier-label">${label}</h3>${entries.length ? `<ol class="tier-items" role="list" tabindex="0" data-focus="tier-${label}" aria-label="${t("{tier} Tier の項目", { tier: label })}">${entries.map(({ item }) => `<li class="tier-card">${picture(item, assetUrl)}<span class="tier-name" title="${e(item.name)}">${e(item.name)}</span></li>`).join("")}</ol>` : `<p class="tier-empty">${t("項目なし")}</p>`}</section>`).join("")}</div>` : s.selectedTagIds.length ? `<div class="empty compact"><p>${t("選択したタグをすべて持つ項目はありません。")}</p></div>` : `<div class="empty compact"><p>${t("項目を追加すると、ここに Tier 表が表示されます。")}</p></div>`}</section>${progress(s)}`;
 }
 export function settingsView(s: AppState): string {
   const language = getLanguagePreference();
@@ -166,15 +167,12 @@ export function settingsView(s: AppState): string {
         <option value="en"${language === "en" ? " selected" : ""}>English</option>
       </select>
     </div></section>
-    <div class="settings-label"><div class="gui-label"><h2 class="gui-heading">${t("画像検索")}</h2><span data-help="${t("画像検索を使わなくても、比較やファイルからの画像登録を続けられます。")}"></span></div>${loadSettingsButton(s)}</div>
+    <div class="settings-label"><div class="gui-label"><h2 class="gui-heading">${t("画像検索")}</h2><span data-help="${t("画像検索を使わなくても、比較やファイルからの画像登録を続けられます。")}"></span></div></div>
     <article class="gui-section settings-card" data-provider="brave" aria-labelledby="brave-heading">
       <h3 class="gui-heading" id="brave-heading">Brave Search</h3>
       ${apiKeyField(s, "brave")}
     </article>
-    ${openAiSettings(s)}
-    <p class="gui-note">${t("プラグのボタンで疎通テストを行うと、成功したサービスを画像検索に使えます。テストにも各サービスの料金・利用制限が適用されます。")}</p>
-    <p class="gui-note" id="credential-notice">${t("画像検索のAPIキーを安全に保存・読み出すため、OSの資格情報ストアを使います。macOSではキーチェーンの確認が出ることがあります。")}</p>
-    <p class="gui-note">Image search powered by Brave Search API / OpenAI</p>`;
+    ${openAiSettings(s)}`;
 }
 
 function connectionButton(s: AppState, provider: SearchProvider): string {
@@ -214,7 +212,8 @@ function apiKeyField(s: AppState, provider: SearchProvider): string {
   const configured =
     s.settings?.[`${provider}Configured`] &&
     (provider !== "openai" || s.settings.openaiAuthMode === "api");
-  const removable = configured || s.settings?.errors?.[provider] !== undefined;
+  const masked =
+    configured && s.settings?.errors?.[provider] === undefined && !s.pendingSettings.has(provider);
   const help =
     provider === "brave"
       ? t("{site} でAPIキーを取得できます。", { site: "api-dashboard.search.brave.com" })
@@ -225,11 +224,10 @@ function apiKeyField(s: AppState, provider: SearchProvider): string {
     (configured || s.drafts[field]) && !configuredSearchProviders(s).includes(provider);
   return `<div class="settings-label">
     <div class="gui-label"><label for="${field}">${t("APIキー")}</label><span data-help="${e(help)}"></span></div>
-    ${removable ? `<button class="text-button danger-text" type="button" data-action="remove-key" data-provider="${provider}"${disabled(s)}>${t("キーを削除")}</button>` : ""}
   </div>
   <div class="gui-key-row">
     <input class="gui-input" type="password" id="${field}" data-draft="${field}" data-focus="${field}" autocomplete="off"
-      placeholder="${configured ? "••••••••••••••••" : t("APIキーを入力")}" aria-describedby="${provider}-connection"${unchecked || s.settingErrors[provider] || s.connectionErrors[provider] ? ' aria-invalid="true"' : ""}${disabled(s)} />
+      ${masked ? `data-stored-key="${provider}" placeholder="••••••••••••••••"` : `placeholder="${t("APIキーを入力")}"`} aria-describedby="${provider}-connection"${unchecked || s.settingErrors[provider] || s.connectionErrors[provider] ? ' aria-invalid="true"' : ""}${disabled(s)} />
     ${connectionButton(s, provider)}
   </div>
   ${connectionStatus(s, provider)}`;
@@ -306,11 +304,13 @@ function modalView(s: AppState): string {
   if (!modal) return "";
   const item =
     "itemId" in modal ? s.active?.items.find((entry) => entry.id === modal.itemId) : null;
+  const listName =
+    "listId" in modal ? s.lists.find((entry) => entry.id === modal.listId)?.name : undefined;
   let title: string;
   let body: string;
   if (modal.kind === "export-list") {
     title = t("リストをエクスポート");
-    body = `<p>${e(t("「{name}」のリスト名・項目名・タグを ZIP ファイルに保存します。", { name: s.active?.name ?? "" }))}</p><p class="muted">${t("比較履歴・評価は含みません。")}</p>${exportImageOption(s)}${s.busy ? `<p role="status">${t("エクスポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+    body = `<p>${e(t("「{name}」のリスト名・項目名・タグを ZIP ファイルに保存します。", { name: listName ?? "" }))}</p><p class="muted">${t("比較履歴・評価は含みません。")}</p>${exportImageOption(s)}${s.busy ? `<p role="status">${t("エクスポートしています…")}</p>` : ""}<div class="form-actions"><button type="button" data-action="confirm-export"${disabled(s)}>${t("保存先を選ぶ")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
   } else if (modal.kind === "export-report") {
     title = t("{view}を出力", { view: modal.view === "ranking" ? t("ランキング") : t("Tier 表") });
     const options = Object.entries(reportFormats)
@@ -395,15 +395,23 @@ function modalView(s: AppState): string {
     body = `<div class="image-options"><button class="secondary" data-action="local-image"${disabled(s)}>${t("ファイルから登録")}</button><button class="text-button" data-action="no-image"${s.busy || !item?.image ? " disabled" : ""}>${t("画像なしにする")}</button></div><div class="divider"></div><h3>${t("ネットで画像を探す")}</h3>${credentialAccess(s, !needsCheck)}<form data-form="search-images" class="image-search"><label class="sr-only" for="search-provider">${t("検索元")}</label><select id="search-provider" data-focus="provider"${s.busy || !providers.length ? " disabled" : ""}>${configured ? "" : `<option value="" selected disabled>${t("選択してください")}</option>`}${options}</select><label class="sr-only" for="image-query">${t("検索語")}</label><input id="image-query" data-draft="query" data-focus="query" value="${e(s.drafts.query)}" required${disabled(s)} />${searchAction}</form>${configured && s.provider === "openai" ? `<p class="muted small">${e(t("モデル: {model}", { model: s.settings?.openaiModel ?? s.drafts.openaiModel }))} · ${s.settings?.openaiAuthMode === "chatgpt" ? (s.settings.chatgptConnected && s.settings.chatgptSharing ? "Using ChatGPT plan" : t("ChatGPTプラン（未接続）")) : t("API（都度課金）")} <button type="button" class="text-button" data-view="settings"${disabled(s)}>${t("モデル・取得方法を変更")}</button></p>` : ""}${readError || !configured ? `<p id="image-search-status" class="muted">${settingsMessage}<button class="text-button" data-view="settings"${disabled(s)}>${t("検索設定を開く")}</button></p>` : ""}${s.busy ? `<p role="status">${t("処理中です…")}</p>` : ""}${s.searched && !s.candidates.length && !s.busy && !s.error ? `<p class="empty compact">${t("画像が見つかりませんでした。検索語や検索元を変えてみてください。")}</p>` : ""}<div class="image-results">${s.candidates.map((candidate, index) => `<button class="image-result" data-action="choose-image" data-index="${index}"${disabled(s)}><img src="${e(candidate.previewUrl)}" alt="${e(candidate.title)}" loading="lazy" /><span>${e(candidate.title)}</span><small title="${e(candidate.sourceUrl)}">${e(sourceHost(candidate.sourceUrl))}</small></button>`).join("")}</div>${item?.image?.sourceUrl ? `<p class="muted source-url">${e(t("現在の画像の出典：{url}", { url: item.image.sourceUrl }))}</p>` : ""}`;
   } else if (modal.kind === "reset-comparisons") {
     title = t("比較をリセット");
-    body = `<p>${e(t("「{name}」の比較を最初からやり直しますか？", { name: s.active?.name ?? "" }))}</p><p>${t("比較履歴・評価・比較回数・順位ほぼ確定の判定履歴を初期化します。この操作は元に戻せません。")}</p><p class="muted">${t("リスト名・項目・タグ・画像は残ります。順位は登録順に戻ります。")}</p><div class="form-actions"><button class="danger" data-action="confirm-reset-comparisons"${disabled(s)}>${t("リセットする")}</button><button class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
-  } else if (modal.kind === "delete-list" || modal.kind === "delete-item") {
-    title = modal.kind === "delete-list" ? t("リストを削除") : t("項目を削除");
-    body = `<p>${e(t("「{name}」を削除しますか？", { name: modal.kind === "delete-list" ? (s.active?.name ?? "") : (item?.name ?? "") }))}</p><p class="muted">${modal.kind === "delete-list" ? t("このリストの項目と比較履歴も削除されます。") : t("比較とランキングから除外します。他の項目の評価は維持されます。")}</p><div class="form-actions"><button class="danger" data-action="confirm-delete"${disabled(s)}>${t("削除する")}</button><button class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+    body = `<p>${e(t("「{name}」の比較を最初からやり直しますか？", { name: listName ?? "" }))}</p><p>${t("比較履歴・評価・比較回数・順位ほぼ確定の判定履歴を初期化します。この操作は元に戻せません。")}</p><p class="muted">${t("リスト名・項目・タグ・画像は残ります。順位は登録順に戻ります。")}</p><div class="form-actions"><button class="danger" data-action="confirm-reset-comparisons"${disabled(s)}>${t("リセットする")}</button><button class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
+  } else if (modal.kind === "delete-list") {
+    title = t("リストを削除しますか？");
+    body = `<p id="delete-list-target">${e(t("「{name}」を削除します。", { name: listName ?? "" }))}</p>
+      <p id="delete-list-warning" class="muted">${t("このリストの項目と比較履歴も削除されます。")}</p>
+      <div class="form-actions list-delete-actions">
+        <button class="secondary" data-action="close-modal" autofocus${disabled(s)}>No</button>
+        <button class="danger" data-action="confirm-delete"${disabled(s)}>Yes</button>
+      </div>`;
+  } else if (modal.kind === "delete-item") {
+    title = t("項目を削除");
+    body = `<p>${e(t("「{name}」を削除しますか？", { name: item?.name ?? "" }))}</p><p class="muted">${t("比較とランキングから除外します。他の項目の評価は維持されます。")}</p><div class="form-actions"><button class="danger" data-action="confirm-delete"${disabled(s)}>${t("削除する")}</button><button class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div>`;
   } else {
     title = modal.kind === "create-list" ? t("新しいリスト") : t("名前を変更");
     body = `<form data-form="save-name"><label for="name-input">${modal.kind === "rename-item" ? t("項目名") : t("リスト名")}</label><input id="name-input" data-draft="name" data-focus="name" value="${e(s.drafts.name)}" placeholder="${t("例：好きなゲーム")}" required autofocus${disabled(s)} /><div class="form-actions"><button type="submit"${disabled(s)}>${modal.kind === "create-list" ? t("作成") : t("保存")}</button><button type="button" class="secondary" data-action="close-modal"${disabled(s)}>${t("キャンセル")}</button></div></form>`;
   }
-  return `<dialog id="app-dialog" class="gui-dialog ${modal.kind === "image" || modal.kind === "tags" ? "wide" : ""}" aria-labelledby="dialog-title" aria-busy="${s.busy}"><div class="dialog-heading"><h2 id="dialog-title">${e(title)}</h2><button class="gui-button gui-icon gui-close" data-action="close-modal" aria-label="${t("閉じる")}"${s.readPending === "image" ? "" : disabled(s)}>×</button></div>${s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${body}</dialog>`;
+  return `<dialog id="app-dialog" class="gui-dialog ${modal.kind === "image" || modal.kind === "tags" ? "wide" : ""}" aria-labelledby="dialog-title"${modal.kind === "delete-list" ? ' aria-describedby="delete-list-target delete-list-warning"' : ""} aria-busy="${s.busy}"><div class="dialog-heading"><h2 id="dialog-title">${e(title)}</h2><button class="gui-button gui-icon gui-close" data-action="close-modal" aria-label="${t("閉じる")}"${s.readPending === "image" ? "" : disabled(s)}>×</button></div>${s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${body}</dialog>`;
 }
 export function mountHints(root: HTMLElement): void {
   for (const hint of root.querySelectorAll<HTMLElement>("[data-help]")) {
@@ -435,5 +443,5 @@ export function renderApp(state: AppState, assetUrl: (path: string) => string): 
     else if (s.view === "tier") content += tierView(s, assetUrl);
     else content += itemsView(s, assetUrl);
   }
-  return `${sidebar(s)}<main class="workspace" aria-busy="${s.busy}">${!s.modal && s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${s.notice ? `<div class="notice" role="status">${e(s.notice)}</div>` : ""}${content}<div class="save-status" role="status">${s.busy ? t("処理中…") : ""}</div></main>${modalView(s)}`;
+  return `${sidebar(s)}${listActions(s)}<main class="workspace" aria-busy="${s.busy}">${!s.modal && s.error ? `<div class="error" role="alert">${e(s.error)}</div>` : ""}${s.notice ? `<div class="notice" role="status">${e(s.notice)}</div>` : ""}${content}<div class="save-status" role="status">${s.busy ? t("処理中…") : ""}</div></main>${modalView(s)}`;
 }

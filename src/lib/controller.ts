@@ -30,10 +30,10 @@ export type View = "items" | "compare" | "ranking" | "tier" | "settings";
 type ReadKind = "image" | "settings";
 export type Modal =
   | { kind: "create-list" }
-  | { kind: "rename-list" }
-  | { kind: "delete-list" }
-  | { kind: "reset-comparisons" }
-  | { kind: "export-list" }
+  | { kind: "rename-list"; listId: number }
+  | { kind: "delete-list"; listId: number }
+  | { kind: "reset-comparisons"; listId: number }
+  | { kind: "export-list"; listId: number }
   | { kind: "export-report"; view: ReportView }
   | { kind: "import-list" }
   | { kind: "rename-item"; itemId: number }
@@ -380,7 +380,10 @@ export class AppController {
       return;
     this.cancelRead("settings");
     if (this.state.busy) return;
-    this.state.imageSearchReturn = null;
+    this.state.imageSearchReturn =
+      view === "settings" && this.state.modal?.kind === "image" && this.state.active
+        ? { itemId: this.state.modal.itemId, listId: this.state.active.id, view: this.state.view }
+        : null;
     if (view === "settings" && this.state.view !== "settings")
       this.state.settingsReturnView = this.state.view;
     if (view === "compare") {
@@ -398,7 +401,9 @@ export class AppController {
     this.state.view = view;
     this.state.modal = null;
     this.state.error = "";
-    this.changed();
+    // Reopening during a connection test must not restore its previous success.
+    if (view === "settings" && !this.tests.size) await this.loadSettings("settings");
+    else this.changed();
   }
 
   closeSettings(): void {
@@ -628,9 +633,11 @@ export class AppController {
   async openModal(modal: Exclude<Modal, null>): Promise<void> {
     this.cancelRead("settings");
     if (this.state.busy) return;
-    if ((modal.kind === "export-list" || modal.kind === "export-report") && !this.state.active)
+    const target =
+      "listId" in modal ? this.state.lists.find((list) => list.id === modal.listId) : null;
+    if ("listId" in modal && !target) return;
+    if (modal.kind === "export-report" && (!this.state.active || this.state.view !== modal.view))
       return;
-    if (modal.kind === "export-report" && this.state.view !== modal.view) return;
     this.state.imageSearchReturn = null;
     this.state.modal = modal;
     this.state.error = "";
@@ -644,7 +651,7 @@ export class AppController {
         ? this.state.active?.items.find((entry) => entry.id === modal.itemId)
         : undefined;
     this.state.drafts.name =
-      modal.kind === "rename-list" ? (this.state.active?.name ?? "") : (item?.name ?? "");
+      modal.kind === "rename-list" ? (target?.name ?? "") : (item?.name ?? "");
     this.state.drafts.query = item?.name ?? "";
     this.state.candidates = [];
     this.state.searched = false;
@@ -828,14 +835,13 @@ export class AppController {
     }
   }
 
-  async duplicateList(): Promise<void> {
-    const list = this.state.active;
-    if (!list) return;
+  async duplicateList(listId: number): Promise<void> {
+    if (!this.state.lists.some((list) => list.id === listId)) return;
     this.cancelRead("settings");
     await this.perform(async () => {
       const copy = await this.api
-        .duplicateList(list.id)
-        .catch((error: unknown) => this.handleListError(list.id, error));
+        .duplicateList(listId)
+        .catch((error: unknown) => this.handleListError(listId, error));
       this.state.modal = null;
       this.state.drafts.name = "";
       this.state.drafts.items = "";
@@ -908,13 +914,13 @@ export class AppController {
   }
 
   async exportList(): Promise<void> {
-    const list = this.state.active;
-    if (!list || this.state.modal?.kind !== "export-list") return;
+    if (this.state.modal?.kind !== "export-list") return;
+    const { listId } = this.state.modal;
     const includeImages = this.state.exportIncludeImages;
     await this.perform(async () => {
       const saved = await this.api
-        .exportList(list.id, includeImages)
-        .catch((error: unknown) => this.handleListError(list.id, error));
+        .exportList(listId, includeImages)
+        .catch((error: unknown) => this.handleListError(listId, error));
       if (!saved) return;
       this.state.modal = null;
       this.state.notice = t("リストをエクスポートしました。");
@@ -958,7 +964,8 @@ export class AppController {
     )
       return;
     if (
-      (modal.kind === "rename-list" && name === list?.name) ||
+      (modal.kind === "rename-list" &&
+        name === this.state.lists.find((entry) => entry.id === modal.listId)?.name) ||
       (modal.kind === "rename-item" &&
         name === list?.items.find((item) => item.id === modal.itemId)?.name)
     ) {
@@ -971,16 +978,20 @@ export class AppController {
       if (modal.kind === "create-list") {
         result = await this.api.createList(name);
         this.state.drafts.items = "";
-      } else if (modal.kind === "rename-list" && list)
+      } else if (modal.kind === "rename-list")
         result = await this.api
-          .renameList(list.id, name)
-          .catch((error: unknown) => this.handleListError(list.id, error));
+          .renameList(modal.listId, name)
+          .catch((error: unknown) => this.handleListError(modal.listId, error));
       else if (modal.kind === "rename-item" && list)
         result = await this.api
           .renameItem(list.id, modal.itemId, name)
           .catch((error: unknown) => this.handleItemError(list.id, modal.itemId, error));
       else return;
       this.state.modal = null;
+      if (modal.kind === "rename-list" && modal.listId !== list?.id) {
+        this.updateListSummary(result);
+        return;
+      }
       this.state.view = "items";
       await this.acceptList(result);
     });
@@ -989,20 +1000,21 @@ export class AppController {
   async confirmDelete(): Promise<void> {
     const list = this.state.active;
     const modal = this.state.modal;
-    if (!list || !modal) return;
+    if (modal?.kind !== "delete-list" && modal?.kind !== "delete-item") return;
     await this.perform(async () => {
       if (modal.kind === "delete-list") {
         await this.api
-          .deleteList(list.id)
-          .catch((error: unknown) => this.handleListError(list.id, error));
+          .deleteList(modal.listId)
+          .catch((error: unknown) => this.handleListError(modal.listId, error));
+        this.state.modal = null;
+        this.state.lists = this.state.lists.filter((entry) => entry.id !== modal.listId);
+        if (modal.listId !== list?.id) return;
         this.state.active = null;
         this.clearUndoAnswer();
         this.state.pair = null;
-        this.state.modal = null;
         this.state.drafts.items = "";
-        this.state.lists = this.state.lists.filter((entry) => entry.id !== list.id);
         this.state.active = await this.loadFirstAvailableList();
-      } else if (modal.kind === "delete-item") {
+      } else if (list) {
         const result = await this.api
           .deleteItem(list.id, modal.itemId)
           .catch((error: unknown) => this.handleItemError(list.id, modal.itemId, error));
@@ -1032,15 +1044,20 @@ export class AppController {
   }
 
   async resetComparisons(): Promise<void> {
-    const list = this.state.active;
-    if (!list || this.state.modal?.kind !== "reset-comparisons") return;
+    if (this.state.modal?.kind !== "reset-comparisons") return;
+    const { listId } = this.state.modal;
     await this.perform(async () => {
       const reset = await this.api
-        .resetComparisons(list.id)
-        .catch((error: unknown) => this.handleListError(list.id, error));
+        .resetComparisons(listId)
+        .catch((error: unknown) => this.handleListError(listId, error));
+      this.state.modal = null;
+      if (listId !== this.state.active?.id) {
+        this.updateListSummary(reset);
+        this.state.notice = t("「{name}」の比較をリセットしました。", { name: reset.name });
+        return;
+      }
       this.skippedPairs = [];
       this.acceptCommittedList(reset);
-      this.state.modal = null;
       this.state.view = "ranking";
       this.state.notice = t("比較をリセットしました。「比較する」からやり直せます。");
     });
@@ -1123,6 +1140,8 @@ export class AppController {
   private async handleListError(listId: number, error: unknown): Promise<never> {
     if (errorMessage(error) === "リストが見つかりません。") {
       this.state.lists = this.state.lists.filter((entry) => entry.id !== listId);
+      const modal = this.state.modal;
+      if (modal && "listId" in modal && modal.listId === listId) this.state.modal = null;
       if (this.state.active && this.state.active.id !== listId) {
         this.state.lists = await this.api.listSummaries();
         if (this.state.lists.some((entry) => entry.id === this.state.active?.id)) throw error;
@@ -1393,18 +1412,13 @@ export class AppController {
     return this.writes.flush();
   }
 
-  saveKey(provider: SearchProvider, remove = false): Promise<void> {
-    if (remove) this.state.drafts[`${provider}Key`] = "";
-    return this.queueSetting(provider, true);
-  }
-
   private async writeKey(provider: SearchProvider): Promise<() => void> {
     const field = `${provider}Key` as const;
     const draft = this.state.drafts[field];
     const key = draft.trim();
     if (draft && !key) throw new Error("APIキーの形式が正しくありません。");
     await this.api.setApiKey(provider, key);
-    // Restore A → B → A after an explicit catalog load. Never probe Brave or
+    // Restore A → B → A after loading a catalog. Never probe Brave or
     // initiate credential reads just because a first key was typed.
     let restored: SearchSettings | null = null;
     if (
@@ -1534,21 +1548,6 @@ export class AppController {
         this.changed();
       }
     }
-  }
-
-  editImageSearchSettings(): void {
-    const modal = this.state.modal;
-    if (this.state.busy || modal?.kind !== "image" || !this.state.active) return;
-    if (this.state.view !== "settings") this.state.settingsReturnView = this.state.view;
-    this.state.imageSearchReturn = {
-      itemId: modal.itemId,
-      listId: this.state.active.id,
-      view: this.state.view,
-    };
-    this.state.modal = null;
-    this.state.view = "settings";
-    this.state.error = "";
-    this.changed();
   }
 
   resumeImageSearch(): void {

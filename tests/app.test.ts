@@ -153,7 +153,13 @@ function button(root: HTMLElement, selector: string): HTMLButtonElement {
   return element;
 }
 
-const listActions = '[data-action="list-actions"]';
+const listRow = '[data-action="select-list"][data-id="1"]';
+
+function openListActions(root: HTMLElement, row = listRow): void {
+  const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+  button(root, row).querySelector(".list-name")!.dispatchEvent(event);
+  expect(event.defaultPrevented).toBe(true);
+}
 
 function withLocalImage(state: ListState): ListState {
   return {
@@ -250,33 +256,30 @@ describe("desktop app interaction", () => {
     }
   });
 
-  it("exposes list actions together and dismisses them on toggle, outside click or focus change", async () => {
+  it("opens list actions in order on right click and dismisses them on outside click or focus change", async () => {
     const { root, controller } = setup();
     await controller.initialize();
-    const trigger = button(root, listActions);
+    const trigger = button(root, listRow);
     const menu = root.querySelector<HTMLElement>("#list-actions");
     expect(trigger.getAttribute("aria-controls")).toBe("list-actions");
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
     expect(menu?.hidden).toBe(true);
-    trigger.click();
+    expect(root.querySelector('[data-action="list-actions"]')).toBeNull();
+    expect(root.querySelector('.page-header [data-view="settings"]')).not.toBeNull();
+    openListActions(root);
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(menu?.hidden).toBe(false);
-    for (const action of [
+    expect([...menu!.querySelectorAll("button")].map((entry) => entry.dataset.action)).toEqual([
       "export-list",
       "duplicate-list",
       "rename-list",
       "reset-comparisons",
       "delete-list",
-    ]) {
-      expect(menu?.contains(button(root, `[data-action="${action}"]`))).toBe(true);
-    }
-    trigger.click();
-    expect(menu?.hidden).toBe(true);
-    trigger.click();
+    ]);
     root.click();
     expect(menu?.hidden).toBe(true);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
-    trigger.click();
+    openListActions(root);
     const tab = button(root, '.tabs [data-view="ranking"]');
     tab.focus();
     expect(menu?.hidden).toBe(true);
@@ -286,9 +289,8 @@ describe("desktop app interaction", () => {
   it("keeps list actions clickable when WebKit focuses the app during a mouse press", async () => {
     const { root, controller } = setup();
     await controller.initialize();
-    const trigger = button(root, listActions);
-    trigger.click();
-    expect(document.activeElement).toBe(trigger);
+    openListActions(root);
+    expect(document.activeElement).toBe(button(root, '[data-action="export-list"]'));
     root.focus();
     expect(root.querySelector<HTMLElement>("#list-actions")?.hidden).toBe(false);
     await click(root, controller, '[data-action="rename-list"]');
@@ -299,10 +301,14 @@ describe("desktop app interaction", () => {
     const { root, controller, api } = setup();
     await controller.initialize();
     await click(root, controller, '[data-view="compare"]');
-    const trigger = button(root, listActions);
-    trigger.click();
-    const item = button(root, '[data-action="rename-list"]');
-    item.focus();
+    const trigger = button(root, listRow);
+    trigger.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "F10", shiftKey: true, bubbles: true }),
+    );
+    const item = button(root, '[data-action="export-list"]');
+    expect(document.activeElement).toBe(item);
+    item.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true }));
+    expect(document.activeElement).toBe(button(root, '[data-action="delete-list"]'));
     item.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true }));
     expect(api.answer).not.toHaveBeenCalled();
     item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
@@ -312,6 +318,123 @@ describe("desktop app interaction", () => {
     trigger.dispatchEvent(new KeyboardEvent("keydown", { key: "3", bubbles: true }));
     await settle(controller);
     expect(api.answer).toHaveBeenCalledOnce();
+  });
+
+  async function menuForOtherList() {
+    const { root, controller, api, state } = setup();
+    const other = {
+      id: 2,
+      name: "<別のリスト>",
+      itemCount: 2,
+      comparisonCount: 7,
+      converged: false,
+    };
+    const first = { id: 1, name: state.name, itemCount: 2, comparisonCount: 0, converged: false };
+    api.listSummaries.mockResolvedValue([first, other]);
+    await controller.initialize();
+    await click(root, controller, '[data-view="compare"]');
+    const pair = controller.state.pair;
+    controller.state.drafts.items = "入力途中";
+    const row = '[data-action="select-list"][data-id="2"]';
+    openListActions(root);
+    openListActions(root, row);
+    expect(button(root, listRow).getAttribute("aria-expanded")).toBe("false");
+    expect(button(root, row).getAttribute("aria-expanded")).toBe("true");
+    expect(controller.state.active).toBe(state);
+    function expectUnchangedComparison() {
+      expect(controller.state.active).toBe(state);
+      expect(controller.state.view).toBe("compare");
+      expect(controller.state.pair).toBe(pair);
+      expect(controller.state.drafts.items).toBe("入力途中");
+      expect(controller.state.modal).toBeNull();
+    }
+    return { root, controller, api, state, first, other, row, expectUnchangedComparison };
+  }
+
+  it("duplicates the right-clicked list and opens the copy", async () => {
+    const { root, controller, api, state, first, other } = await menuForOtherList();
+    const copy = { ...state, id: 3, name: "複製" };
+    api.duplicateList.mockResolvedValueOnce(copy);
+    api.listSummaries.mockResolvedValueOnce([first, other, { ...first, id: 3, name: copy.name }]);
+    await click(root, controller, '[data-action="duplicate-list"]');
+    expect(api.duplicateList).toHaveBeenCalledExactlyOnceWith(other.id);
+    expect(controller.state.active).toBe(copy);
+  });
+
+  it("exports the right-clicked list without changing the open list", async () => {
+    const { root, controller, api, other, expectUnchangedComparison } = await menuForOtherList();
+    await click(root, controller, '[data-action="export-list"]');
+    expect(root.querySelector("dialog")?.textContent).toContain(other.name);
+    await click(root, controller, '[data-action="confirm-export"]');
+    expect(api.exportList).toHaveBeenCalledExactlyOnceWith(other.id, false);
+    expectUnchangedComparison();
+  });
+
+  it("edits the right-clicked name even when the new value matches the open list's name", async () => {
+    const { root, controller, api, state, other, row, expectUnchangedComparison } =
+      await menuForOtherList();
+    await click(root, controller, '[data-action="rename-list"]');
+    expect(root.querySelector<HTMLInputElement>("#name-input")?.value).toBe(other.name);
+    controller.state.drafts.name = state.name;
+    api.renameList.mockResolvedValueOnce({ ...state, id: other.id });
+    await click(root, controller, '[data-form="save-name"] button[type="submit"]');
+    expect(api.renameList).toHaveBeenCalledExactlyOnceWith(other.id, state.name);
+    expect(button(root, row).textContent).toContain(state.name);
+    expectUnchangedComparison();
+  });
+
+  it("resets only the right-clicked list", async () => {
+    const { root, controller, api, state, other, row, expectUnchangedComparison } =
+      await menuForOtherList();
+    await click(root, controller, '[data-action="reset-comparisons"]');
+    expect(root.querySelector("dialog")?.textContent).toContain(other.name);
+    api.resetComparisons.mockResolvedValueOnce({ ...state, id: other.id, name: other.name });
+    await click(root, controller, '[data-action="confirm-reset-comparisons"]');
+    expect(api.resetComparisons).toHaveBeenCalledExactlyOnceWith(other.id);
+    expect(button(root, row).textContent).toContain("0 回比較");
+    expectUnchangedComparison();
+  });
+
+  it("focuses No and deletes only the right-clicked list after Yes", async () => {
+    const { root, controller, api, first, other, row, expectUnchangedComparison } =
+      await menuForOtherList();
+    const opener = '[data-action="delete-list"]';
+    await click(root, controller, opener);
+    for (const dismissal of ["No", "Escape"]) {
+      const cancel = button(root, 'dialog .form-actions [data-action="close-modal"]');
+      expect(cancel.textContent).toBe("No");
+      expect(document.activeElement).toBe(cancel);
+      expect(root.querySelector("dialog")?.textContent).toContain(other.name);
+      expect(root.querySelector("dialog")?.textContent).not.toContain(first.name);
+      expect(root.querySelector("dialog")?.textContent).toContain("項目と比較履歴も削除");
+      if (dismissal === "No") cancel.click();
+      else root.querySelector("dialog")!.dispatchEvent(new Event("cancel", { cancelable: true }));
+      expect(api.deleteList).not.toHaveBeenCalled();
+      expect(controller.state.lists).toEqual([first, other]);
+      expect(document.activeElement).toBe(button(root, row));
+      expectUnchangedComparison();
+      openListActions(root, row);
+      await click(root, controller, opener);
+    }
+    expect(button(root, '[data-action="confirm-delete"]').textContent).toBe("Yes");
+    await click(root, controller, '[data-action="confirm-delete"]');
+    expect(api.deleteList).toHaveBeenCalledExactlyOnceWith(other.id);
+    expect(controller.state.lists).toEqual([first]);
+    expectUnchangedComparison();
+  });
+
+  it("closes a stale confirmation when another window already deleted the right-clicked list", async () => {
+    const { root, controller, api, first, other, expectUnchangedComparison } =
+      await menuForOtherList();
+    await click(root, controller, '[data-action="delete-list"]');
+    api.deleteList.mockRejectedValueOnce("リストが見つかりません。");
+    api.listSummaries.mockResolvedValueOnce([first]);
+    await click(root, controller, '[data-action="confirm-delete"]');
+    await controller.confirmDelete();
+    expect(api.deleteList).toHaveBeenCalledExactlyOnceWith(other.id);
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain("リストが見つかりません");
+    expect(controller.state.lists).toEqual([first]);
+    expectUnchangedComparison();
   });
 
   it("skips without answering, pauses when all pairs are held, then resumes without restart", async () => {
@@ -358,23 +481,9 @@ describe("desktop app interaction", () => {
     expect(button(root, '[data-action="skip-comparison"]').disabled).toBe(false);
   });
 
-  it("explains Keychain access before any credential read on settings and image opening", async () => {
+  it("defers reading credentials until the user requests a search or opens settings", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
-    expect(api.searchSettings).not.toHaveBeenCalled();
-    await click(root, controller, '[data-view="settings"]');
-    expect(api.searchSettings).not.toHaveBeenCalled();
-    expect(root.textContent).toContain("APIキーを安全に保存・読み出す");
-    expect(root.textContent).toContain("macOS");
-    expect(root.textContent).not.toContain("未確認");
-    expect(root.querySelector(".settings-card button[type=submit]")).toBeNull();
-    expect(
-      root.querySelectorAll(
-        ".settings-card button[aria-label=疎通テスト][title=疎通テスト]:disabled",
-      ),
-    ).toHaveLength(2);
-    expect(button(root, '[data-action="check-search-settings"]').disabled).toBe(false);
-    await controller.navigate("items");
     await click(root, controller, '[data-action="image"][data-id="10"]');
     expect(api.searchSettings).not.toHaveBeenCalled();
     expect(root.querySelector("dialog")?.textContent).toContain("APIキーを安全に保存・読み出す");
@@ -384,14 +493,80 @@ describe("desktop app interaction", () => {
       button(root, '[data-form="search-images"] [data-action="check-search-settings"]').disabled,
     ).toBe(false);
     expect(button(root, '[data-action="local-image"]').disabled).toBe(false);
+    await click(root, controller, 'dialog [data-view="settings"]');
+    expect(api.searchSettings).toHaveBeenCalledOnce();
+    expect(root.textContent).not.toContain("未確認");
+    expect(root.querySelector(".settings-card button[type=submit]")).toBeNull();
+    expect(
+      root.querySelectorAll(
+        ".settings-card button[aria-label=疎通テスト][title=疎通テスト]:disabled",
+      ),
+    ).toHaveLength(2);
+    expect(api.setApiKey).not.toHaveBeenCalled();
   });
+
+  it.each(["gear", "image", "bulk"])(
+    "loads saved settings from %s without making external requests or saving secrets",
+    async (origin) => {
+      const { root, controller, api } = setup();
+      api.searchSettings.mockResolvedValueOnce({
+        ...openAiSettings,
+        ...catalog,
+        braveConfigured: true,
+        openaiConfigured: true,
+        defaultProvider: "brave",
+      });
+      await controller.initialize();
+      if (origin !== "gear") {
+        await click(
+          root,
+          controller,
+          origin === "image"
+            ? '[data-action="image"][data-id="10"]'
+            : '[data-action="bulk-images"]',
+        );
+      }
+      expect(api.searchSettings).not.toHaveBeenCalled();
+      await click(
+        root,
+        controller,
+        origin === "gear" ? '[data-view="settings"]' : 'dialog [data-view="settings"]',
+      );
+      expect(api.searchSettings).toHaveBeenCalledOnce();
+      expect(root.querySelector<HTMLSelectElement>("#openaiModel")?.value).toBe("saved-model");
+      for (const key of ["#braveKey", "#openaiKey"]) {
+        const input = root.querySelector<HTMLInputElement>(key)!;
+        expect(input.value).toBe("");
+        expect(input.placeholder).toMatch(/^•+$/);
+        input.focus();
+        // A masked placeholder has no editable text. A no-op input event is not a deletion.
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.blur();
+      }
+      expect(
+        root.querySelector('[data-action="check-search-settings"], [data-action="remove-key"]'),
+      ).toBeNull();
+      expect(root.textContent).not.toMatch(
+        /Image search powered by|プラグのボタン|APIキーを安全に保存/,
+      );
+      expect(
+        root.querySelector(".settings-grid > :last-child")?.getAttribute("data-provider"),
+      ).toBe("openai");
+      expect(root.querySelector(".settings-grid + .gui-version")).not.toBeNull();
+      await controller.flushSettings();
+      expect(api.setApiKey).not.toHaveBeenCalled();
+      expect(api.testSearchConnection).not.toHaveBeenCalled();
+      expect(api.openAiModels).not.toHaveBeenCalled();
+      expect(api.connectChatGpt).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["cancel button", "Escape"] as const)(
     "warns before resetting and cancels with %s",
     async (dismissal) => {
       const { root, controller, api, state } = setup();
       await controller.initialize();
-      await click(root, controller, listActions);
+      openListActions(root);
       button(root, '[data-action="reset-comparisons"]').focus();
       await click(root, controller, '[data-action="reset-comparisons"]');
       const warning = root.querySelector("dialog")?.textContent;
@@ -406,7 +581,7 @@ describe("desktop app interaction", () => {
       else await click(root, controller, 'dialog .form-actions [data-action="close-modal"]');
       expect(api.resetComparisons).not.toHaveBeenCalled();
       expect(root.querySelector("dialog")).toBeNull();
-      expect(document.activeElement).toBe(button(root, listActions));
+      expect(document.activeElement).toBe(button(root, listRow));
       expect(root.querySelector<HTMLElement>("#list-actions")?.hidden).toBe(true);
     },
   );
@@ -432,7 +607,7 @@ describe("desktop app interaction", () => {
     api.resetComparisons.mockResolvedValue(initial);
     await controller.initialize();
     expect(root.querySelector(".converged-banner")).not.toBeNull();
-    await click(root, controller, listActions);
+    openListActions(root);
     await click(root, controller, '[data-action="reset-comparisons"]');
     await click(root, controller, '[data-action="confirm-reset-comparisons"]');
     expect(api.resetComparisons).toHaveBeenCalledExactlyOnceWith(state.id);
@@ -477,7 +652,7 @@ describe("desktop app interaction", () => {
         await click(root, controller, '[data-form="save-name"] button[type="submit"]');
         expect(api.createList).toHaveBeenCalledOnce();
       } else if (operation === "duplicate") {
-        await click(root, controller, listActions);
+        openListActions(root);
         await click(root, controller, '[data-action="duplicate-list"]');
         expect(api.duplicateList).toHaveBeenCalledOnce();
       } else if (operation === "import") {
@@ -498,26 +673,51 @@ describe("desktop app interaction", () => {
     },
   );
 
-  it("distinguishes a declined credential read and an unset key while leaving comparison usable", async () => {
+  it("leaves both fields editable after a declined automatic read and retries when reopened", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
-    await click(root, controller, '[data-view="settings"]');
-    expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(0);
-    expect(root.textContent).toContain("比較");
     api.searchSettings.mockRejectedValueOnce(new Error("ユーザーが確認をキャンセルしました"));
-    await click(root, controller, '[data-action="check-search-settings"]');
+    await click(root, controller, '[data-view="settings"]');
     expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(2);
-    expect(button(root, '[data-action="check-search-settings"]').disabled).toBe(false);
+    for (const key of ["#braveKey", "#openaiKey"]) {
+      const input = root.querySelector<HTMLInputElement>(key)!;
+      expect(input.disabled).toBe(false);
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Backspace", bubbles: true }));
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    await controller.flushSettings();
+    expect(api.setApiKey).not.toHaveBeenCalled();
     await click(root, controller, '[data-action="select-list"][data-id="1"]');
     await click(root, controller, '[data-view="compare"]');
     await click(root, controller, '[data-answer="equal"]');
     expect(api.answer).toHaveBeenCalledOnce();
     expect(api.searchSettings).toHaveBeenCalledOnce();
     await click(root, controller, '[data-view="settings"]');
-    expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(2);
-    await click(root, controller, '[data-action="check-search-settings"]');
     expect(root.querySelectorAll(".settings-card [role=alert]")).toHaveLength(0);
     expect(api.searchSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not clear a previously configured key if reopening cannot read it", async () => {
+    const { root, controller, api } = setup();
+    api.searchSettings
+      .mockResolvedValueOnce({
+        ...openAiSettings,
+        braveConfigured: true,
+        defaultProvider: "brave",
+      })
+      .mockRejectedValueOnce(new Error("Access denied"));
+    await controller.initialize();
+    await controller.navigate("settings");
+    expect(root.querySelector<HTMLInputElement>("#braveKey")?.placeholder).toMatch(/^•+$/);
+    controller.closeSettings();
+    await controller.navigate("settings");
+    const input = root.querySelector<HTMLInputElement>("#braveKey")!;
+    expect(input.placeholder).toBe("APIキーを入力");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Delete", bubbles: true }));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await controller.flushSettings();
+    expect(api.setApiKey).not.toHaveBeenCalled();
+    expect(controller.state.settings?.braveConfigured).toBe(true);
   });
 
   it.each(["result", "error"] as const)(
@@ -586,18 +786,33 @@ describe("desktop app interaction", () => {
     },
   );
 
-  it("acknowledges key removal without rereading keys or marking the peer as configured", async () => {
+  it.each([
+    ["brave", "Backspace", "openai"],
+    ["openai", "Delete", "brave"],
+  ] as const)("removes only the masked %s key on %s", async (provider, key, peer) => {
     const { root, controller, api } = setup();
+    api.searchSettings.mockResolvedValueOnce({
+      ...openAiSettings,
+      ...catalog,
+      braveConfigured: true,
+      openaiConfigured: true,
+      verifiedProviders: ["brave", "openai"],
+      defaultProvider: "brave",
+    });
     await controller.initialize();
     await controller.navigate("settings");
-    controller.state.drafts.braveKey = "test-key";
-    await controller.saveKey("brave");
-    await click(root, controller, '[data-action="remove-key"][data-provider="brave"]');
-    expect(api.setApiKey).toHaveBeenLastCalledWith("brave", "");
+    const input = root.querySelector<HTMLInputElement>(`#${provider}Key`)!;
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+    await controller.flushSettings();
+    expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith(provider, "");
+    expect(controller.availableBulkProviders()).toEqual([peer]);
     expect(root.textContent).toContain("APIキーを削除しました。");
-    expect(root.querySelectorAll(".connection-test:disabled")).toHaveLength(2);
-    expect(root.querySelector("[data-action=remove-key]")).toBeNull();
-    expect(api.searchSettings).not.toHaveBeenCalled();
+    expect(root.querySelector<HTMLInputElement>(`#${provider}Key`)?.placeholder).toBe(
+      "APIキーを入力",
+    );
+    expect(root.querySelector<HTMLInputElement>(`#${peer}Key`)?.placeholder).toMatch(/^•+$/);
+    expect(api.searchSettings).toHaveBeenCalledOnce();
   });
 
   it("offers report export only in ranking and tier views and keeps ZIP transfer separate", async () => {
@@ -701,7 +916,8 @@ describe("desktop app interaction", () => {
     async (format) => {
       const { root, controller } = setup();
       await controller.initialize();
-      if (format !== "ZIP") await controller.navigate("ranking");
+      if (format === "ZIP") openListActions(root);
+      else await controller.navigate("ranking");
       await click(
         root,
         controller,
@@ -908,7 +1124,7 @@ describe("desktop app interaction", () => {
   it("exports without images by default, explains redistribution, and resets opt-in when reopened", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
-    await click(root, controller, listActions);
+    openListActions(root);
     const opener = button(root, '[data-action="export-list"]');
     opener.focus();
     await click(root, controller, '[data-action="export-list"]');
@@ -919,10 +1135,10 @@ describe("desktop app interaction", () => {
     await click(root, controller, '[data-action="confirm-export"]');
     expect(api.exportList).toHaveBeenCalledExactlyOnceWith(1, false);
     expect(root.querySelector("dialog")).toBeNull();
-    expect(document.activeElement).toBe(button(root, listActions));
+    expect(document.activeElement).toBe(button(root, listRow));
     expect(root.querySelector(".notice")?.textContent).toBe("リストをエクスポートしました。");
 
-    await click(root, controller, listActions);
+    openListActions(root);
     await click(root, controller, '[data-action="export-list"]');
     const checkbox = root.querySelector<HTMLInputElement>("#export-include-images");
     if (!checkbox) throw new Error("Missing image option");
@@ -932,7 +1148,7 @@ describe("desktop app interaction", () => {
     expect(document.activeElement).toBe(root.querySelector("#export-include-images"));
     await click(root, controller, '[data-action="confirm-export"]');
     expect(api.exportList).toHaveBeenLastCalledWith(1, true);
-    await click(root, controller, listActions);
+    openListActions(root);
     await click(root, controller, '[data-action="export-list"]');
     expect(root.querySelector<HTMLInputElement>("#export-include-images")?.checked).toBe(false);
   });
@@ -943,14 +1159,14 @@ describe("desktop app interaction", () => {
       const { root, controller, api } = setup();
       await controller.initialize();
       for (const action of ["export-list", "import-list"] as const) {
-        if (action === "export-list") await click(root, controller, listActions);
+        if (action === "export-list") openListActions(root);
         button(root, `[data-action="${action}"]`).focus();
         await click(root, controller, `[data-action="${action}"]`);
         if (dismissal === "close button") button(root, '[data-action="close-modal"]').click();
         else root.querySelector("dialog")?.dispatchEvent(new Event("cancel", { cancelable: true }));
         expect(root.querySelector("dialog")).toBeNull();
         expect(document.activeElement).toBe(
-          button(root, action === "export-list" ? listActions : '[data-action="import-list"]'),
+          button(root, action === "export-list" ? listRow : '[data-action="import-list"]'),
         );
       }
       expect(api.exportList).not.toHaveBeenCalled();
@@ -964,7 +1180,7 @@ describe("desktop app interaction", () => {
     api.exportList
       .mockResolvedValueOnce(false)
       .mockRejectedValueOnce(new Error("<保存できません>"));
-    await click(root, controller, listActions);
+    openListActions(root);
     await click(root, controller, '[data-action="export-list"]');
     await click(root, controller, '[data-action="confirm-export"]');
     expect(root.querySelector("dialog")).not.toBeNull();
@@ -1000,7 +1216,7 @@ describe("desktop app interaction", () => {
               finish = () => resolve(null);
             }),
         );
-      if (operation === "export") await click(root, controller, listActions);
+      if (operation === "export") openListActions(root);
       await click(root, controller, `[data-action="${operation}-list"]`);
       button(root, `[data-action="confirm-${operation}"]`).click();
       expect(controller.state.busy).toBe(true);
@@ -1009,7 +1225,7 @@ describe("desktop app interaction", () => {
         "close-modal",
         "import-list",
         "export-list",
-        "list-actions",
+        "select-list",
       ])
         expect(button(root, `[data-action="${action}"]`).disabled).toBe(true);
       if (operation === "export")
@@ -1111,12 +1327,12 @@ describe("desktop app interaction", () => {
       ["C", ["項目5"]],
       ["D", ["項目6"]],
     ]);
-    const scrollableRow = root.querySelector(".tier-row:nth-child(2) .tier-items");
-    if (!(scrollableRow instanceof HTMLOListElement)) throw new Error("Missing Tier row");
-    expect(scrollableRow.tabIndex).toBe(0);
-    expect(scrollableRow.getAttribute("role")).toBe("list");
-    scrollableRow.focus();
-    expect(document.activeElement).toBe(scrollableRow);
+    const tierItems = root.querySelector(".tier-row:nth-child(2) .tier-items");
+    if (!(tierItems instanceof HTMLOListElement)) throw new Error("Missing Tier row");
+    expect(tierItems.tabIndex).toBe(0);
+    expect(tierItems.getAttribute("role")).toBe("list");
+    tierItems.focus();
+    expect(document.activeElement).toBe(tierItems);
     expect(root.querySelector(".tier-rank")).toBeNull();
     expect(root.querySelector(".tier-table")?.textContent).not.toMatch(/\d+ 位/);
 
@@ -1203,10 +1419,9 @@ describe("desktop app interaction", () => {
     },
   );
 
-  it("keeps Tier focus and scroll when a cancelled explicit credential read finishes", async () => {
+  it("keeps Tier focus when a cancelled credential read finishes", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
-    await controller.navigate("settings");
     let finishRead: (settings: Awaited<ReturnType<AppApi["searchSettings"]>>) => void = () => {};
     api.searchSettings.mockImplementationOnce(
       () =>
@@ -1214,13 +1429,12 @@ describe("desktop app interaction", () => {
           finishRead = resolve;
         }),
     );
-    const reading = controller.checkSearchSettings();
+    const reading = controller.navigate("settings");
     await click(root, controller, '[data-action="select-list"][data-id="1"]');
     await click(root, controller, '.tabs [data-view="tier"]');
     const row = root.querySelector<HTMLElement>(".tier-items");
     if (!row) throw new Error("Missing Tier row");
     row.focus();
-    row.scrollLeft = 80;
     finishRead({
       ...openAiSettings,
       braveConfigured: false,
@@ -1229,7 +1443,6 @@ describe("desktop app interaction", () => {
     await reading;
     expect(root.querySelector(".tier-items")).toBe(row);
     expect(document.activeElement).toBe(row);
-    expect(row.scrollLeft).toBe(80);
     expect(controller.state.settings).toBeNull();
     expect(api.searchSettings).toHaveBeenCalledOnce();
   });
@@ -1277,7 +1490,7 @@ describe("desktop app interaction", () => {
     },
   );
 
-  it("reuses explicitly checked credentials when returning from settings without rereading", async () => {
+  it("reuses loaded credentials when returning from settings without rereading", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
     expect(button(root, '[data-action="bulk-images"]').disabled).toBe(false);
@@ -1290,7 +1503,6 @@ describe("desktop app interaction", () => {
       defaultProvider: "openai",
     });
     await controller.navigate("settings");
-    await click(root, controller, '[data-action="check-search-settings"]');
     await controller.navigate("items");
     await click(root, controller, '[data-action="bulk-images"]');
     expect(controller.state.bulkProvider).toBe("openai");
@@ -1369,7 +1581,6 @@ describe("desktop app interaction", () => {
       defaultProvider: "brave",
     });
     await controller.navigate("settings");
-    await click(root, controller, '[data-action="check-search-settings"]');
     await controller.navigate("items");
     const updated = {
       ...withLocalImage(state),
@@ -1401,7 +1612,6 @@ describe("desktop app interaction", () => {
       defaultProvider: "brave",
     });
     await controller.navigate("settings");
-    await click(root, controller, '[data-action="check-search-settings"]');
     await controller.navigate("items");
     let finish: (outcome: "registered") => void = () => {};
     api.autoRegisterImage.mockImplementationOnce(
@@ -1439,7 +1649,6 @@ describe("desktop app interaction", () => {
       defaultProvider: "brave",
     });
     await controller.navigate("settings");
-    await click(root, controller, '[data-action="check-search-settings"]');
     await controller.navigate("items");
     api.autoRegisterImage
       .mockResolvedValueOnce("registered")
@@ -1465,7 +1674,6 @@ describe("desktop app interaction", () => {
       defaultProvider: "brave",
     });
     await controller.navigate("settings");
-    await click(root, controller, '[data-action="check-search-settings"]');
     await controller.navigate("items");
     api.autoRegisterImage.mockResolvedValueOnce("unavailable").mockResolvedValueOnce("skipped");
     await click(root, controller, '[data-action="bulk-images"]');
@@ -1537,7 +1745,7 @@ describe("desktop app interaction", () => {
     await settle(controller);
     expect(api.addItems).toHaveBeenCalledExactlyOnceWith(1, ["item one", "item two"]);
     await controller.startComparison();
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     root.dispatchEvent(new KeyboardEvent("keydown", { key: "5", bubbles: true }));
     expect(api.answer).not.toHaveBeenCalled();
     controller.closeModal();
@@ -1581,8 +1789,7 @@ describe("desktop app interaction", () => {
               });
           }),
       );
-      await controller.navigate("settings");
-      const reading = controller.checkSearchSettings();
+      const reading = controller.navigate("settings");
       const navigation =
         destination === "existing list"
           ? '[data-action="select-list"][data-id="1"]'
@@ -1608,7 +1815,7 @@ describe("desktop app interaction", () => {
     ["pending", "button"],
     ["failed", "Escape"],
   ] as const)(
-    "retries %s settings explicitly after cancelling list creation with %s while preserving drafts",
+    "retries %s settings on reopening after cancelling list creation with %s while preserving drafts",
     async (initial, dismissal) => {
       const { root, controller, api } = setup();
       await controller.initialize();
@@ -1627,8 +1834,7 @@ describe("desktop app interaction", () => {
             }),
         );
       } else api.searchSettings.mockRejectedValueOnce(new Error("initial settings read failed"));
-      await controller.navigate("settings");
-      const firstRead = controller.checkSearchSettings();
+      const firstRead = controller.navigate("settings");
       if (initial === "failed") await firstRead;
       const opener = '[data-action="create-list"]';
       await click(root, controller, opener);
@@ -1657,9 +1863,8 @@ describe("desktop app interaction", () => {
       expect(api.searchSettings).toHaveBeenCalledTimes(1);
       expect(document.activeElement).toBe(button(root, opener));
       expect(button(root, '[data-action="select-list"][data-id="1"]').disabled).toBe(false);
-      const check = button(root, '[data-action="check-search-settings"]');
-      check.focus();
-      check.click();
+      controller.closeSettings();
+      button(root, '[data-view="settings"]').click();
       expect(controller.state.readPending).toBe("settings");
       if (initial === "pending") {
         expect(api.searchSettings).toHaveBeenCalledTimes(1);
@@ -1670,7 +1875,7 @@ describe("desktop app interaction", () => {
       finishCurrent();
       await settle(controller);
       expect(root.querySelector("#brave-connection")?.textContent).toBe("接続できました");
-      expect(document.activeElement).toBe(button(root, '[data-action="check-search-settings"]'));
+      expect(root.querySelector("dialog.gui-settings[open]")).not.toBeNull();
       const key = root.querySelector("#braveKey");
       if (!(key instanceof HTMLInputElement)) throw new Error("Missing API key input");
       expect(key.value).toBe("unsaved key");
@@ -1684,7 +1889,6 @@ describe("desktop app interaction", () => {
     controller.state.drafts.items = "unsaved item";
     api.searchSettings.mockRejectedValueOnce(new Error("initial settings read failed"));
     await controller.navigate("settings");
-    await click(root, controller, '[data-action="check-search-settings"]');
     await click(root, controller, '[data-action="create-list"]');
     let failRead: () => void = () => {};
     api.searchSettings.mockImplementationOnce(
@@ -1696,7 +1900,8 @@ describe("desktop app interaction", () => {
     button(root, '[data-action="close-modal"]').click();
     expect(controller.state.readPending).toBeNull();
     expect(api.searchSettings).toHaveBeenCalledTimes(1);
-    const retry = controller.checkSearchSettings();
+    controller.closeSettings();
+    const retry = controller.navigate("settings");
     expect(controller.state.readPending).toBe("settings");
     const navigation = '[data-action="select-list"][data-id="1"]';
     await click(root, controller, navigation);
@@ -1716,7 +1921,6 @@ describe("desktop app interaction", () => {
     const { root, controller, api } = setup();
     await controller.initialize();
     await controller.navigate("settings");
-    controller.state.drafts.braveKey = "saved-key";
     let finishWrite: () => void = () => {};
     api.setApiKey.mockImplementationOnce(
       () =>
@@ -1724,13 +1928,14 @@ describe("desktop app interaction", () => {
           finishWrite = resolve;
         }),
     );
-    const saving = controller.saveKey("brave");
+    controller.editSearchSetting("brave", "saved-key");
+    const saving = controller.flushSettings();
     const navigation = '[data-action="select-list"][data-id="1"]';
     expect(button(root, navigation).disabled).toBe(false);
     await click(root, controller, navigation);
     finishWrite();
     await saving;
-    expect(api.searchSettings).not.toHaveBeenCalled();
+    expect(api.searchSettings).toHaveBeenCalledOnce();
     expect(controller.availableBulkProviders()).toEqual([]);
     expect(root.querySelector("h1")?.textContent).toBe("好きな果物");
     expect(root.querySelector('[role="alert"]')).toBeNull();
@@ -1767,7 +1972,7 @@ describe("desktop app interaction", () => {
     expect(api.answer).toHaveBeenNthCalledWith(2, { ...pair, revision: 6 }, "equal");
     expect(api.answer).toHaveBeenNthCalledWith(3, { ...pair, revision: 7 }, "a_weak");
 
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     const input = root.querySelector("#name-input");
     if (!(input instanceof HTMLInputElement)) throw new Error("Missing modal input");
     input.focus();
@@ -1926,15 +2131,17 @@ describe("desktop app interaction", () => {
           return second;
         });
       } else if (operation === "settings") {
+        api.searchSettings.mockResolvedValue({
+          ...openAiSettings,
+          braveConfigured: false,
+          openaiConfigured: true,
+          defaultProvider: "openai",
+        });
         await controller.navigate("settings");
-        selector = '[data-action="check-search-settings"]';
-        api.searchSettings.mockImplementationOnce(async () => {
+        selector = '[data-action="refresh-openai-models"]';
+        api.openAiModels.mockImplementationOnce(async () => {
           await pending;
-          return {
-            ...openAiSettings,
-            braveConfigured: false,
-            defaultProvider: "brave",
-          };
+          return [];
         });
       } else if (operation === "form") {
         selector = '[data-form="add-items"] button[type="submit"]';
@@ -2008,7 +2215,7 @@ describe("desktop app interaction", () => {
       defaultProvider: "brave",
     });
     await controller.initialize();
-    if (method === "deleteList") await click(root, controller, listActions);
+    if (method === "deleteList") openListActions(root);
     await click(root, controller, opener);
     if (method === "searchImages")
       await click(root, controller, '[data-action="check-search-settings"]');
@@ -2067,7 +2274,7 @@ describe("desktop app interaction", () => {
     async (kind, opener, method, name) => {
       const { root, controller, api } = setup();
       await controller.initialize();
-      if (kind === "list") await click(root, controller, listActions);
+      if (kind === "list") openListActions(root);
       await click(root, controller, opener);
       const input = root.querySelector("#name-input");
       if (!(input instanceof HTMLInputElement)) throw new Error("Missing name input");
@@ -2075,7 +2282,7 @@ describe("desktop app interaction", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await click(root, controller, '[data-form="save-name"] button[type="submit"]');
       expect(root.querySelector("dialog")).toBeNull();
-      expect(document.activeElement).toBe(button(root, kind === "list" ? listActions : opener));
+      expect(document.activeElement).toBe(button(root, kind === "list" ? listRow : opener));
       expect(api[method]).not.toHaveBeenCalled();
     },
   );
@@ -2117,7 +2324,7 @@ describe("desktop app interaction", () => {
       }
       await controller.initialize();
       const fromMenu = button(root, opener).closest("#list-actions");
-      if (fromMenu) await click(root, controller, listActions);
+      if (fromMenu) openListActions(root);
       await click(root, controller, opener);
       if (completion === "save") {
         controller.state.drafts.name = "保存する名前";
@@ -2132,7 +2339,7 @@ describe("desktop app interaction", () => {
         await click(root, controller, '[data-action="close-modal"]');
       }
       expect(root.querySelector("dialog")).toBeNull();
-      expect(document.activeElement).toBe(button(root, fromMenu ? listActions : opener));
+      expect(document.activeElement).toBe(button(root, fromMenu ? listRow : opener));
     },
   );
 
@@ -2148,7 +2355,7 @@ describe("desktop app interaction", () => {
           items: state.items.filter((item) => item.id !== 10),
         });
       } else {
-        await click(root, controller, listActions);
+        openListActions(root);
         await click(root, controller, '[data-action="delete-list"]');
         const remaining = { ...state, id: 2, name: "残りのリスト", items: [] };
         api.listSummaries.mockResolvedValueOnce([
@@ -2222,7 +2429,7 @@ describe("desktop app interaction", () => {
       { id: 2, name: copy.name, itemCount: 2, comparisonCount: 0, converged: false },
     ]);
 
-    await click(root, controller, listActions);
+    openListActions(root);
     await click(root, controller, '[data-action="duplicate-list"]');
 
     expect(api.duplicateList).toHaveBeenCalledExactlyOnceWith(state.id);
@@ -2244,10 +2451,10 @@ describe("desktop app interaction", () => {
     controller.state.drafts.items = "追加途中";
     api.duplicateList.mockRejectedValueOnce(new Error("複製できませんでした"));
 
-    await click(root, controller, listActions);
+    openListActions(root);
     await click(root, controller, '[data-action="duplicate-list"]');
 
-    expect(document.activeElement).toBe(button(root, listActions));
+    expect(document.activeElement).toBe(button(root, listRow));
     expect(controller.state.active).toEqual(state);
     expect(controller.state.drafts.items).toBe("追加途中");
     expect(root.querySelector('[role="alert"]')?.textContent).toBe("複製できませんでした");
@@ -2262,7 +2469,7 @@ describe("desktop app interaction", () => {
     api.duplicateList.mockRejectedValueOnce(new Error("リストが見つかりません。"));
     api.listSummaries.mockResolvedValueOnce([]);
 
-    await click(root, controller, listActions);
+    openListActions(root);
     await click(root, controller, '[data-action="duplicate-list"]');
 
     expect(controller.state.active).toBeNull();
@@ -2290,7 +2497,6 @@ describe("desktop app interaction", () => {
       });
       await controller.initialize();
       await controller.navigate("settings");
-      await click(root, controller, '[data-action="check-search-settings"]');
       const cards = [...root.querySelectorAll(".gui-settings .settings-card")];
       expect(cards[unreadable === "brave" ? 0 : 1]?.querySelector("[role=alert]")).not.toBeNull();
       const errorMessage = readError || "資格情報ストアから読み取れませんでした。";
@@ -2315,7 +2521,6 @@ describe("desktop app interaction", () => {
       api.searchSettings.mockRejectedValue(new Error("keyring read failed"));
       await controller.initialize();
       await click(root, controller, '[data-view="settings"]');
-      await click(root, controller, '[data-action="check-search-settings"]');
       const input = root.querySelector(`[data-draft="${provider}Key"]`);
       if (!(input instanceof HTMLInputElement)) throw new Error("Missing API key input");
       input.value = "saved-key";
@@ -2388,7 +2593,7 @@ describe("desktop app interaction", () => {
     expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith("brave", "saved-key");
     expect(root.querySelector('[role="alert"]')).toBeNull();
     expect(controller.state.settings?.braveConfigured).toBe(true);
-    expect(api.searchSettings).not.toHaveBeenCalled();
+    expect(api.searchSettings).toHaveBeenCalledOnce();
     expect(controller.availableBulkProviders()).toEqual([]);
   });
 
@@ -2801,7 +3006,7 @@ describe("desktop app interaction", () => {
     expect(root.querySelector("h1")?.textContent).toBe(text);
     expect(root.querySelector(".item-row h3")?.textContent).toBe(text);
     expect(root.querySelector("script, img, [onerror]")).toBeNull();
-    await controller.openModal({ kind: "rename-list" });
+    await controller.openModal({ kind: "rename-list", listId: 1 });
     const input = root.querySelector("#name-input");
     if (!(input instanceof HTMLInputElement)) throw new Error("Missing name field");
     expect(input.value).toBe(text);
@@ -2855,6 +3060,15 @@ describe("desktop app interaction", () => {
         ),
       ).toEqual(["false", "false", "false"]);
       expect(root.querySelector(".tag-filter img, .tag-filter [onerror]")).toBeNull();
+      expect(root.querySelectorAll('.tag-filter [aria-label="補足"]')).toHaveLength(
+        view === "ranking" ? 1 : 0,
+      );
+      if (view === "tier") {
+        expect(root.textContent).toContain("リスト全体の評価の最高値から最低値までを5等分");
+        expect(
+          [...root.querySelectorAll(".tier-name")].map((name) => name.getAttribute("title")),
+        ).toEqual(names());
+      }
       button(root, filter(3)).focus();
       await click(root, controller, filter(3));
       expect(document.activeElement).toBe(button(root, filter(3)));
@@ -3612,9 +3826,8 @@ describe("OpenAI search interactions", () => {
       loadStyles();
       const { root, controller, api } = setup();
       await controller.initialize();
-      await click(root, controller, '[data-view="settings"]');
       api.searchSettings.mockResolvedValueOnce(authenticated(savedMode));
-      await controller.checkSearchSettings();
+      await click(root, controller, '[data-view="settings"]');
       const selector = '[data-action="refresh-openai-models"]';
       const cursor = () => getComputedStyle(button(root, selector)).cursor;
       expect(cursor()).toBe("pointer");
@@ -3648,9 +3861,8 @@ describe("OpenAI search interactions", () => {
       loadStyles();
       const { root, controller, api } = setup();
       await controller.initialize();
-      await click(root, controller, '[data-view="settings"]');
       api.searchSettings.mockResolvedValue(authenticated("api"));
-      await controller.checkSearchSettings();
+      await click(root, controller, '[data-view="settings"]');
       let finish = () => {};
       api.openAiModels.mockImplementationOnce(
         () =>
@@ -3696,7 +3908,6 @@ describe("OpenAI search interactions", () => {
       api.searchSettings.mockResolvedValueOnce(authenticated(mode));
       await controller.initialize();
       await click(root, controller, '[data-view="settings"]');
-      await controller.checkSearchSettings();
       const controls = [
         ...root.querySelectorAll(
           '[data-provider="openai"] select, #openaiKey, [data-action="chatgpt-usage"]',
@@ -3742,6 +3953,22 @@ describe("OpenAI search interactions", () => {
     },
   );
 
+  it("removes a typed key cleared while still focused after auto-save", async () => {
+    const { root, controller, api } = setup();
+    await controller.initialize();
+    await controller.navigate("settings");
+    root.querySelector<HTMLInputElement>("#braveKey")!.focus();
+    input(root, "#braveKey", "test-key");
+    await controller.flushSettings();
+    expect(root.querySelector<HTMLInputElement>("#braveKey")?.value).toBe("test-key");
+    input(root, "#braveKey", "");
+    await controller.flushSettings();
+    expect(api.setApiKey.mock.calls).toEqual([
+      ["brave", "test-key"],
+      ["brave", ""],
+    ]);
+  });
+
   it("saves and removes the OpenAI API key using the existing credential command, without model mutation", async () => {
     const { root, controller, api } = setup();
     await controller.initialize();
@@ -3750,10 +3977,12 @@ describe("OpenAI search interactions", () => {
     await controller.flushSettings();
     expect(api.setApiKey).toHaveBeenCalledExactlyOnceWith("openai", "test-key");
     expect(root.querySelector<HTMLInputElement>("#openaiKey")?.value).toBe("");
-    await click(root, controller, '[data-action="remove-key"][data-provider="openai"]');
+    input(root, "#openaiKey", "draft");
+    input(root, "#openaiKey", "");
+    await controller.flushSettings();
     expect(api.setApiKey).toHaveBeenLastCalledWith("openai", "");
     expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
-    expect(api.searchSettings).not.toHaveBeenCalled();
+    expect(api.searchSettings).toHaveBeenCalledOnce();
   });
 
   it("connects ChatGPT, opens usage through the account name, then disconnects through its tooltip icon", async () => {
@@ -3767,7 +3996,6 @@ describe("OpenAI search interactions", () => {
     api.searchSettings.mockResolvedValueOnce(settings);
     await controller.initialize();
     await click(root, controller, '[data-view="settings"]');
-    await click(root, controller, '[data-action="check-search-settings"]');
     expect(button(root, fetchModels).textContent).toContain("モデル一覧を取得");
     expect(button(root, fetchModels).disabled).toBe(true);
     expect(modelSelector(root).disabled).toBe(true);
@@ -3947,7 +4175,6 @@ describe("saved ChatGPT account interactions", () => {
     api.searchSettings.mockResolvedValueOnce(profileSettings());
     await controller.initialize();
     await click(root, controller, '[data-view="settings"]');
-    await controller.checkSearchSettings();
     expect(root.querySelector('[data-action="chatgpt-usage"]')?.textContent).toContain(
       "same@example.org",
     );
@@ -3975,7 +4202,6 @@ describe("saved ChatGPT account interactions", () => {
     });
     await controller.initialize();
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     await click(root, controller, '[data-action="disconnect-chatgpt"]');
     expect(root.querySelector<HTMLSelectElement>("#openaiModel")?.disabled).toBe(true);
     expect(root.querySelector("#openaiModel")?.textContent).not.toContain("saved-model");
@@ -3993,7 +4219,6 @@ describe("saved ChatGPT account interactions", () => {
     await click(root, controller, '[data-action="image"][data-id="10"]');
     await controller.checkSearchSettings();
     await click(root, controller, 'dialog [data-view="settings"]');
-    await controller.checkSearchSettings();
     expect(root.querySelector("#openai-connection")?.textContent).toContain(
       "account status unavailable",
     );
@@ -4120,7 +4345,6 @@ describe("item display filters", () => {
       defaultProvider: "brave",
     });
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     await controller.navigate("items");
     await click(root, controller, '[data-action="bulk-images"]');
     await click(root, controller, '[data-action="start-bulk-images"]');
@@ -4425,7 +4649,6 @@ describe("image search connection tests", () => {
     });
     await controller.initialize();
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     expect(controller.availableBulkProviders()).toEqual(["brave", "openai"]);
     expect(api.testSearchConnection).not.toHaveBeenCalled();
     api.testSearchConnection.mockRejectedValueOnce("response contains private-secret");
@@ -4468,7 +4691,6 @@ describe("image search connection tests", () => {
       .mockResolvedValueOnce({ ...settings, chatgptActiveProfile: "beta" });
     await controller.initialize();
     await controller.navigate("settings");
-    await controller.checkSearchSettings();
     expect(root.querySelector("#openaiKey")).toBeNull();
     button(root, plug("openai")).click();
     await vi.waitFor(() =>
