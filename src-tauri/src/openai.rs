@@ -626,33 +626,38 @@ fn merge_search_calls(output: &mut Vec<Value>, mut calls: BTreeMap<usize, Value>
         positions.insert(id.to_owned(), index);
         true
     });
-    for (index, item) in output.iter_mut().enumerate() {
-        if item["type"] != "web_search_call" {
-            continue;
-        }
+    let mut remaining = Vec::new();
+    let mut last_position = 0;
+    for (index, mut item) in output.drain(..).enumerate() {
         let position = match item["id"].as_str() {
-            Some(id) if positions.contains_key(id) => positions[id],
-            Some(_) if calls.get(&index).is_some_and(|call| call["id"].is_string()) => continue,
-            _ => index,
+            Some(id) if positions.contains_key(id) => Some(positions[id]),
+            Some(_) if calls.get(&index).is_some_and(|call| call["id"].is_string()) => None,
+            _ => Some(index),
         };
-        // An explicit final array (including an empty one) takes precedence.
-        if let Some(mut call) = calls.remove(&position)
-            && item["status"] == "completed"
-            && item["results"].is_null()
+        if item["type"] == "web_search_call"
+            && let Some(position) = position
+            && let Some(call) = calls.get_mut(&position)
         {
-            item["results"] = call["results"].take();
+            // Keep explicit final arrays (including empty ones) and terminal failures.
+            if item["status"] == "completed"
+                && item["results"].is_null()
+                && call["status"] == "completed"
+                && call["results"].is_array()
+            {
+                item["results"] = call["results"].take();
+            }
+            *call = item;
+            last_position = position;
+        } else {
+            remaining.push((index.max(last_position), item));
         }
     }
-    if calls.is_empty() {
-        return;
-    }
-    // Restore omitted calls in output order without allocating gaps for sparse indices.
-    let mut remaining = std::mem::take(output).into_iter();
-    for (index, call) in calls {
-        output.extend(remaining.by_ref().take(index.saturating_sub(output.len())));
-        output.push(call);
-    }
-    output.extend(remaining);
+    // Preserve known stream positions before final-only items at the same
+    // index, without allocating gaps for sparse output_index values.
+    let mut merged: Vec<_> = calls.into_iter().collect();
+    merged.extend(remaining);
+    merged.sort_by_key(|(index, _)| *index);
+    output.extend(merged.into_iter().map(|(_, item)| item));
 }
 
 fn completed_response(chunks: &[Vec<u8>], context: &ErrorContext<'_>) -> Result<Value, String> {
@@ -678,8 +683,6 @@ fn completed_response(chunks: &[Vec<u8>], context: &ErrorContext<'_>) -> Result<
                 "response.output_item.done" if completed.is_none() => {
                     let item = &value["item"];
                     if item["type"] == "web_search_call"
-                        && item["status"] == "completed"
-                        && item["results"].is_array()
                         && let Some(index) = value["output_index"]
                             .as_u64()
                             .and_then(|n| usize::try_from(n).ok())
@@ -1518,9 +1521,11 @@ mod tests {
             status: StatusCode::OK,
             request_id: None,
         };
-        let first = search_done(0, "first", image_result());
+        let first = search_done(1, "first", image_result());
         let second = search_done(2, "second", image_result());
-        let mut final_response = completed_images(vec![]);
+        let mut final_image = image_result();
+        final_image["image_url"] = json!("https://cdn.example.com/second.png");
+        let mut final_response = completed_images(vec![final_image.clone()]);
         final_response["output"][0]["id"] = json!("second");
         let completed = completed_response(
             &[second, first, event("response.completed", final_response)],
@@ -1531,7 +1536,44 @@ mod tests {
         assert_eq!(output.len(), 2);
         assert_eq!(output[0]["id"], "first");
         assert_eq!(output[1]["id"], "second");
-        assert_eq!(output[1]["results"], json!([]));
+        assert_eq!(output[1]["results"], json!([final_image]));
+        let candidates = image_results(&completed, "model").unwrap();
+        assert_eq!(candidates.len(), 2);
+        assert_eq!(candidates[0].image_url, "https://cdn.example.com/photo.png");
+    }
+
+    #[test]
+    fn streamed_and_final_only_searches_keep_distinct_ids_at_the_same_array_position() {
+        let mut first = completed_images(vec![image_result()])["output"][0].take();
+        first["id"] = json!("first");
+        let mut second = first.clone();
+        second["id"] = json!("second");
+        let mut output = vec![second.clone()];
+        merge_search_calls(&mut output, BTreeMap::from([(0, first.clone())]));
+        assert_eq!(output, vec![first, second]);
+    }
+
+    #[tokio::test]
+    async fn streamed_failed_search_prevents_partial_success_when_omitted_from_final_output() {
+        let failed = json!({
+            "type": "response.output_item.done", "output_index": 1,
+            "item": {"id": "second", "type": "web_search_call", "status": "failed"}
+        });
+        let stream = [
+            search_done(0, "first", image_result()),
+            format!("data: {failed}\n\n").into_bytes(),
+            event(
+                "response.completed",
+                json!({"status":"completed","output":[]}),
+            ),
+        ]
+        .concat();
+        let (client, _) = client(
+            credentials(OpenAiAuthMode::Chatgpt),
+            vec![response(200, stream)],
+        );
+        let error = client.search("猫").await.err().unwrap();
+        assert!(error.contains("画像検索ツールが完了していません"));
     }
 
     #[test]
@@ -1539,15 +1581,17 @@ mod tests {
         let streamed = completed_images(vec![image_result()])["output"][0].take();
         let mut output = vec![
             json!({"type":"web_search_call", "status":"completed"}),
+            json!({"type":"web_search_call", "status":"completed", "results":[]}),
             json!({"type":"web_search_call", "status":"failed"}),
         ];
         merge_search_calls(
             &mut output,
-            BTreeMap::from([(0, streamed.clone()), (1, streamed)]),
+            BTreeMap::from([(0, streamed.clone()), (1, streamed.clone()), (2, streamed)]),
         );
-        assert_eq!(output.len(), 2);
+        assert_eq!(output.len(), 3);
         assert_eq!(output[0]["results"], json!([image_result()]));
-        assert!(output[1].get("results").is_none());
+        assert_eq!(output[1]["results"], json!([]));
+        assert!(output[2].get("results").is_none());
         assert!(image_results(&json!({"output":output}), "model").is_err());
     }
 
