@@ -627,7 +627,7 @@ fn merge_search_calls(output: &mut Vec<Value>, mut calls: BTreeMap<usize, Value>
         true
     });
     let mut remaining = Vec::new();
-    let mut last_position = 0;
+    let mut next_position = 0;
     for (index, mut item) in output.drain(..).enumerate() {
         let position = match item["id"].as_str() {
             Some(id) if positions.contains_key(id) => Some(positions[id]),
@@ -647,17 +647,26 @@ fn merge_search_calls(output: &mut Vec<Value>, mut calls: BTreeMap<usize, Value>
                 item["results"] = call["results"].take();
             }
             *call = item;
-            last_position = position;
+            next_position = position.saturating_add(1);
         } else {
-            remaining.push((index.max(last_position), item));
+            remaining.push((next_position, item));
         }
     }
-    // Preserve known stream positions before final-only items at the same
-    // index, without allocating gaps for sparse output_index values.
-    let mut merged: Vec<_> = calls.into_iter().collect();
-    merged.extend(remaining);
-    merged.sort_by_key(|(index, _)| *index);
-    output.extend(merged.into_iter().map(|(_, item)| item));
+    // Only fill gaps between known stream positions. A final-only item
+    // must also follow the last call that preceded it in the final array.
+    let mut remaining = remaining.into_iter().peekable();
+    let mut start = 0;
+    for (position, call) in calls {
+        for _ in start..position {
+            let Some((_, item)) = remaining.next_if(|(earliest, _)| *earliest < position) else {
+                break;
+            };
+            output.push(item);
+        }
+        output.push(call);
+        start = position.saturating_add(1);
+    }
+    output.extend(remaining.map(|(_, item)| item));
 }
 
 fn completed_response(chunks: &[Vec<u8>], context: &ErrorContext<'_>) -> Result<Value, String> {
@@ -1548,9 +1557,18 @@ mod tests {
         first["id"] = json!("first");
         let mut second = first.clone();
         second["id"] = json!("second");
-        let mut output = vec![second.clone()];
-        merge_search_calls(&mut output, BTreeMap::from([(0, first.clone())]));
-        assert_eq!(output, vec![first, second]);
+        let mut third = first.clone();
+        third["id"] = json!("third");
+        for (start, mut output) in [
+            (0, vec![third.clone()]),
+            (usize::MAX - 1, vec![first.clone(), third.clone()]),
+        ] {
+            merge_search_calls(
+                &mut output,
+                BTreeMap::from([(start, first.clone()), (start + 1, second.clone())]),
+            );
+            assert_eq!(output, [first.clone(), second.clone(), third.clone()]);
+        }
     }
 
     #[tokio::test]
