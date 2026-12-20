@@ -71,8 +71,7 @@ dialog[aria-busy="true"] button:disabled,
 [aria-busy="true"] button:disabled {
   cursor: wait;
 }
-:focus-visible,
-.list-delete-actions button:focus {
+:focus-visible {
   outline: 2px solid var(--gui-focus);
   outline-offset: 3px;
 }
@@ -131,10 +130,6 @@ button.text-button:disabled {
 }
 .danger-text {
   color: var(--gui-error);
-}
-.danger,
-.danger:hover {
-  background: var(--gui-error);
 }
 #app {
   display: grid;
@@ -661,12 +656,6 @@ progress {
   justify-content: flex-end;
   margin-top: var(--gui-space);
 }
-.list-delete-actions {
-  justify-content: center;
-}
-.list-delete-actions button {
-  width: 108px;
-}
 .export-image-option {
   display: flex;
   align-items: center;
@@ -706,18 +695,12 @@ progress {
 .tag-editor-name small {
   color: var(--gui-muted);
 }
-.tag-editor-actions,
-.tag-delete-confirm {
+.tag-editor-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   min-width: 0;
-}
-.tag-delete-confirm span {
-  flex: 1 1 100%;
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .tag-form {
   margin-top: 20px;
