@@ -7,15 +7,13 @@
 
 ## ダウンロード
 
+6.0.0 より前の版をお使いの方は、更新前に[旧版からの移行ガイド](docs/migration.md)をご覧ください。
+
 [最新の安定版](https://github.com/mizucopo/mizu-pairrank/releases/latest)の「Assets」から、お使いのパソコンに合う ZIP をダウンロードしてください。「Source code」にはアプリが入っていません。
 
 - **Windows**: 通常は `-windows-x64.zip` で終わる ZIP、ARM搭載PCは `-windows-arm64.zip` で終わる ZIP を選び、展開したフォルダー内のアプリ（`.exe`）を起動します。
 - **macOS（Apple Silicon）**: `-macos-arm64.zip` で終わる ZIP を選び、展開した `Mizu Pairrank.app` を「アプリケーション」フォルダーに移して起動します。
 - **Linux（x86_64）**: `-linux-x86_64.zip` で終わる ZIP を展開し、[下の手順](#linux-での起動)で AppImage を起動します。
-
-**旧版からの初回更新**　従来の macOS・Linux 版は新しい配布方式のリリースを検出できません。Windows 版も含め、最初の一度は上記の ZIP を新しいフォルダーに展開し、作業を保存して旧版を終了してから新版を起動してください。リストや設定の引き継ぎを確認します。次回からは各 OS の[更新画面](docs/user-guide.md#保存とアップデート)で ZIP を保存できます。Homebrew Cask で導入した場合は引き続き Homebrew で更新できます。
-
-**4.0.0 など旧識別子の版から更新する方へ**　同じドキュメントフォルダーを使えば、リスト・ランキング・画像はそのまま開けます。画像検索を使う場合は、APIキーの再入力や ChatGPT の再接続、疎通テストが必要です。更新前に[切り替え手順](docs/user-guide.md#アプリ識別子が変わる更新)を確認してください。
 
 [画像検索の設定](docs/user-guide.md#画像検索)は任意です。OpenAI を使う場合は初回にモデル一覧を取得して選択してください。画像なしでも、手元の画像を登録しても使えます。
 
