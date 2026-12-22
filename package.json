@@ -32,7 +32,7 @@
     "unicode-segmenter": "0.17.3"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "~2.13.0",
+    "@tauri-apps/cli": "~2.13.1",
     "@types/node": "^26.6.6",
     "@types/pdfmake": "0.3.6",
     "happy-dom": "^21.0.4",
