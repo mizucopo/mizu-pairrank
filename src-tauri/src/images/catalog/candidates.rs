@@ -4,8 +4,14 @@
 //! https://developers.openai.com/api/docs/models/all
 
 pub(super) fn unsupported(id: &str) -> bool {
+    // Fine-tunes shut down with their base model. Ignore the user's suffix.
+    // https://developers.openai.com/api/docs/guides/supervised-fine-tuning
+    let base = id
+        .strip_prefix("ft:")
+        .and_then(|rest| rest.split_once(':'))
+        .map_or(id, |(base, _)| base);
     matches!(
-        id,
+        base,
         // Image and video generation.
         "dall-e-2"
         | "dall-e-3"
@@ -86,6 +92,7 @@ pub(super) fn unsupported(id: &str) -> bool {
         | "text-embedding-3-large"
         | "text-embedding-3-small"
         | "omni-moderation-latest"
+        | "omni-moderation-csam-latest"
         | "omni-moderation-2024-09-26"
         | "text-moderation-latest"
         | "text-moderation-stable"
