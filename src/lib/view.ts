@@ -323,8 +323,8 @@ export function destructiveConfirmation(s: AppState) {
         t("「{name}」を削除します。", { name }),
         t("このリストの項目と比較履歴も削除されます。"),
       ].join(" "),
-      cancelLabel: "No",
-      confirmLabel: "Yes",
+      cancelLabel: t("いいえ"),
+      confirmLabel: t("はい"),
     };
   }
   return {

@@ -66,6 +66,7 @@ export const viewEn: Record<string, string> = {
     "“Love” means a strong preference. “Like” means a slight preference.",
   "あなたの Tier 表": "Your tier list",
   あなたのランキング: "Your ranking",
+  いいえ: "No",
   "ここで作成したタグは、この項目にも付きます。":
     "Tags created here will also be added to this item.",
   "このアプリへの共有を許可するため、もう一度接続してください。":
@@ -76,6 +77,7 @@ export const viewEn: Record<string, string> = {
   "どちらが好きかを答えると、少しずつ順位が見えてきます。":
     "Choose which you prefer, and your ranking will gradually take shape.",
   "どちらが好きですか？": "Which do you prefer?",
+  はい: "Yes",
   "ふたつを比べて、ひとつ選ぶ。": "Compare two. Choose one.",
   "ほぼ確定 ✓": "Nearly settled ✓",
   "インポートしています…": "Importing…",
