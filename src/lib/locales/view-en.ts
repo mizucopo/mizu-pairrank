@@ -5,7 +5,12 @@ export const viewEn: Record<string, string> = {
   新しいバージョン: "New version",
   あとで: "Later",
   このバージョンはスキップ: "Skip this version",
-  "ZIP をダウンロード": "Download ZIP",
+  ダウンロード: "Download",
+  新しいバージョンを確認: "Check for updates",
+  最新版を使用しています: "You are using the latest version",
+  "現在のバージョン：{version}": "Current version: {version}",
+  バージョンを確認できませんでした: "Could not check for updates",
+  "時間をおいて、もう一度お試しください。": "Please try again later.",
   "保存先とファイル名を選べます。展開とインストールは手動で行ってください。":
     "Choose where to save the ZIP and what to name it. Extract and install the update manually.",
   設定を読み込む: "Load settings",
