@@ -117,6 +117,7 @@ export const viewEn: Record<string, string> = {
   "モデル・取得方法を変更": "Change model and access method",
   モデル一覧を取得: "Fetch model list",
   モデル一覧を取得してください: "Fetch the model list first",
+  選択できるモデルがありません: "No models available to select",
   ChatGPTに接続してください: "Connect to ChatGPT first",
   ランキング: "Ranking",
   リスト: "Lists",

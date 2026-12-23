@@ -21,7 +21,7 @@ import type {
 
 const catalog = {
   openaiCatalogId: "catalog-id",
-  openaiModels: ["saved-model", "replacement-model"],
+  openaiModels: ["replacement-model", "saved-model"],
   openaiModel: "saved-model",
 };
 
@@ -4084,6 +4084,29 @@ describe("OpenAI search interactions", () => {
       expect(api.openAiModels).toHaveBeenCalledTimes(2);
       expect([...modelSelector(root).options].map((o) => o.value)).toContain("retry-model");
       expect(getComputedStyle(button(root, selector)).cursor).toBe("pointer");
+    },
+  );
+
+  it.each(["api", "chatgpt"] as const)(
+    "shows an empty %s catalog without selecting or testing another model",
+    async (mode) => {
+      const { root, controller, api } = setup();
+      api.searchSettings.mockResolvedValueOnce({ ...authenticated(mode), ...catalog });
+      await controller.initialize();
+      await click(root, controller, '[data-view="settings"]');
+      expect(modelSelector(root).value).toBe("saved-model");
+      api.openAiModels.mockResolvedValueOnce([]);
+      api.searchSettings.mockResolvedValueOnce({
+        ...authenticated(mode),
+        openaiCatalogId: "empty",
+      });
+      await click(root, controller, fetchModels);
+      expect(modelSelector(root).disabled).toBe(true);
+      expect(modelSelector(root).value).toBe("");
+      expect(modelSelector(root).textContent).toContain("選択できるモデルがありません");
+      expect(button(root, fetchModels).disabled).toBe(false);
+      expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+      expect(api.testSearchConnection).not.toHaveBeenCalled();
     },
   );
 

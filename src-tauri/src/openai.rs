@@ -1302,7 +1302,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn catalog_uses_requested_credentials_and_preserves_server_order() {
+    async fn catalog_uses_one_get_with_requested_credentials_and_respects_visibility() {
         for (mode, catalog, expected, secret) in [
             (
                 OpenAiAuthMode::Api,
@@ -1346,6 +1346,7 @@ mod tests {
                 expected
             );
             let requests = transport.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
             assert_eq!(requests[0].method, reqwest::Method::GET);
             assert_eq!(requests[0].url, MODELS_URL);
             assert_eq!(requests[0].authorization, format!("Bearer {secret}"));

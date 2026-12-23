@@ -207,8 +207,20 @@ async fn refresh(
     profile: Option<&str>,
     models: &[&str],
 ) {
+    assert_eq!(
+        refresh_with_ids(images, mode, profile, models).await,
+        models
+    );
+}
+
+async fn refresh_with_ids(
+    images: &ImageService,
+    mode: OpenAiAuthMode,
+    profile: Option<&str>,
+    models: &[&str],
+) -> Vec<String> {
     let ids: Vec<String> = models.iter().copied().map(str::to_owned).collect();
-    let returned = images
+    images
         .openai_models_with(
             mode,
             profile.map(str::to_owned),
@@ -218,12 +230,11 @@ async fn refresh(
                 if let Some(id) = profile {
                     assert_eq!(identity, id);
                 }
-                Ok(ids.clone())
+                Ok(ids)
             },
         )
         .await
-        .unwrap();
-    assert_eq!(returned, ids);
+        .unwrap()
 }
 
 async fn select(images: &ImageService, model: &str) {
@@ -245,6 +256,147 @@ async fn verified_openai(images: &ImageService) {
     let store = images.credentials.as_ref();
     let (probe, _) = Probe::begin(store, Openai, expected(None)).unwrap();
     probe.finish(store, Ok(())).unwrap();
+}
+
+#[tokio::test]
+async fn catalog_filters_only_known_incompatible_models_and_handles_empty_refreshes() {
+    let (_dir, images, transport) = service(Ok(EMPTY.to_vec()), vec![]);
+    verified_test_key(&images, Brave).await;
+    verified_openai(&images).await;
+    let candidates = refresh_with_ids(
+        &images,
+        OpenAiAuthMode::Api,
+        None,
+        &[
+            "model-2",
+            "gpt-image-1",
+            "chatgpt-image-latest",
+            "gpt-image-2.5-sunburst-2026-09-08",
+            "gpt-image-2.6-flare",
+            "dall-e-3",
+            "sora-2-pro",
+            "tts-1-hd",
+            "whisper-1",
+            "gpt-4o-mini-tts-2025-12-15",
+            "gpt-4o-transcribe-diarize",
+            "gpt-4o-mini-transcribe",
+            "gpt-transcribe",
+            "gpt-4o-mini-realtime-preview-2024-12-17",
+            "gpt-realtime-2.1",
+            "gpt-live-1.2",
+            "gpt-audio-1.5",
+            "gpt-4o-audio-preview",
+            "text-embedding-3-small",
+            "omni-moderation-2024-09-26",
+            "text-moderation-latest",
+            "gpt-5-search-api",
+            "gpt-4o-search-preview",
+            "text-davinci-003",
+            "gpt-3.5-turbo",
+            "gpt-4",
+            "gpt-4.1-nano",
+            "gpt-4o-2024-05-13",
+            "o3",
+            "gpt-5-mini-2025-08-07",
+            "model-10",
+            "chosen",
+            "gpt-4o",
+            "gpt-5.3-codex",
+            "gpt-image-search-future",
+            "model-2",
+            "gpt-4.1",
+            "gpt-6.3-astra",
+            "ft:gpt-4o:custom-image",
+            "chosen",
+        ],
+    )
+    .await;
+    assert_eq!(
+        candidates,
+        [
+            "chosen",
+            "ft:gpt-4o:custom-image",
+            "gpt-4.1",
+            "gpt-4o",
+            "gpt-5.3-codex",
+            "gpt-6.3-astra",
+            "gpt-image-search-future",
+            "model-10",
+            "model-2",
+        ]
+    );
+    let settings = images.settings(false).await.unwrap();
+    assert_eq!(settings.openai_models, candidates);
+    assert_eq!(settings.openai_model, "chosen");
+    assert_eq!(settings.verified_providers, [Brave, Openai]);
+
+    let empty = refresh_with_ids(
+        &images,
+        OpenAiAuthMode::Api,
+        None,
+        &["gpt-image-2", "tts-1"],
+    )
+    .await;
+    assert!(empty.is_empty());
+    let settings = images.settings(false).await.unwrap();
+    assert!(settings.openai_models.is_empty() && settings.openai_model.is_empty());
+    assert!(settings.openai_configured && settings.openai_catalog_id.is_some());
+    assert_eq!(settings.verified_providers, [Brave]);
+    assert!(transport.searches.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn legacy_catalog_drops_excluded_selection_and_verification_without_a_fallback() {
+    let (_dir, images, _) = service(Ok(EMPTY.to_vec()), vec![]);
+    verified_test_key(&images, Brave).await;
+    verified_openai(&images).await;
+    let store = images.credentials.as_ref();
+    let kind = CredentialKind::OpenAiCatalogs;
+    let mut saved: serde_json::Value =
+        serde_json::from_str(&store.get(kind).unwrap().unwrap()).unwrap();
+    let entry = saved.as_object_mut().unwrap().values_mut().next().unwrap();
+    entry["models"] = serde_json::json!(["z", "whisper-1", "chosen", "a", "z"]);
+    store.set(kind, &saved.to_string()).unwrap();
+    let valid = images.settings(false).await.unwrap();
+    assert_eq!(valid.openai_models, ["a", "chosen", "z"]);
+    assert_eq!(valid.openai_model, "chosen");
+    assert_eq!(valid.verified_providers, [Brave, Openai]);
+
+    let entry = saved.as_object_mut().unwrap().values_mut().next().unwrap();
+    entry["models"] = serde_json::json!(["z", "whisper-1", "a", "z"]);
+    entry["selected"] = serde_json::json!("whisper-1");
+    store.set(kind, &saved.to_string()).unwrap();
+
+    let restored = images.settings(false).await.unwrap();
+    assert_eq!(restored.openai_models, ["a", "z"]);
+    assert!(restored.openai_model.is_empty());
+    assert_eq!(restored.verified_providers, [Brave]);
+    let updated: serde_json::Value =
+        serde_json::from_str(&store.get(kind).unwrap().unwrap()).unwrap();
+    assert_eq!(
+        updated.as_object().unwrap().values().next().unwrap()["selected"],
+        ""
+    );
+    assert!(
+        store
+            .get(CredentialKind::SearchVerification(Openai))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        images
+            .save_openai_settings(
+                Some("whisper-1".into()),
+                OpenAiAuthMode::Api,
+                restored.openai_catalog_id,
+            )
+            .await
+            .is_err()
+    );
+    assert!(images.search(Openai, "item".into()).await.is_err());
+    assert!(images.auto_import(Openai, "item".into()).await.is_err());
+    select(&images, "a").await;
+    assert_eq!(verified(&images).await, [Brave]);
 }
 
 #[tokio::test]
@@ -398,7 +550,16 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
             .openai_models
             .is_empty()
     );
-    refresh(&images, OpenAiAuthMode::Chatgpt, Some(FIRST), &["chosen"]).await;
+    assert_eq!(
+        refresh_with_ids(
+            &images,
+            OpenAiAuthMode::Chatgpt,
+            Some(FIRST),
+            &["chosen", "tts-1", "another", "chosen"]
+        )
+        .await,
+        ["another", "chosen"]
+    );
     select(&images, "chosen").await;
     assert!(
         images
@@ -430,7 +591,7 @@ async fn openai_test_uses_selected_billing_method_model_and_profile() {
     images.chatgpt().select_profile(FIRST.into()).await.unwrap();
     let restored = images.settings(true).await.unwrap();
     assert_eq!(restored.openai_model, "chosen");
-    assert_eq!(restored.openai_models, ["chosen"]);
+    assert_eq!(restored.openai_models, ["another", "chosen"]);
     assert!(verified(&images).await.is_empty());
     images
         .test_connection(Openai, expected(Some(FIRST)))
@@ -476,14 +637,16 @@ async fn catalogs_restore_per_key_across_restarts_and_expire_missing_selections(
                 .await
                 .is_err()
         );
-        let ids: Vec<_> = (0..500).map(|n| format!("model-{n}")).collect();
-        refresh(
+        let mut ids: Vec<_> = (0..500).map(|n| format!("model-{n}")).collect();
+        let returned = refresh_with_ids(
             &images,
             OpenAiAuthMode::Api,
             None,
             &ids.iter().map(String::as_str).collect::<Vec<_>>(),
         )
         .await;
+        ids.sort_unstable();
+        assert_eq!(returned, ids);
         let first = images.settings(true).await.unwrap();
         assert!(first.openai_model.is_empty());
         assert!(
