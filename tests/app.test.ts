@@ -460,25 +460,47 @@ describe("desktop app interaction", () => {
     expectUnchangedComparison();
   });
 
-  it("focuses No and deletes only the right-clicked list after Yes", async () => {
+  it.each([
+    {
+      lang: "ja",
+      system: "en-US",
+      title: "リストを削除しますか？",
+      warning: "項目と比較履歴も削除",
+      cancel: "いいえ",
+      confirm: "はい",
+    },
+    {
+      lang: "en",
+      system: "ja-JP",
+      title: "Delete this list?",
+      warning: "items and comparison history",
+      cancel: "No",
+      confirm: "Yes",
+    },
+  ])("confirms deletion of the right-clicked list in $lang", async (locale) => {
     loadStyles();
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue([locale.system]);
+    onTestFinished(() => languages.mockRestore());
+    localStorage.setItem(languageStorageKey, locale.lang);
     const { root, controller, api, first, other, row, expectUnchangedComparison } =
       await menuForOtherList();
     const opener = '[data-action="delete-list"]';
     await click(root, controller, opener);
-    for (const dismissal of ["No", "Escape"]) {
+    for (const dismissal of ["cancel", "Escape"]) {
       const dialog = promptDialog();
       const cancel = button(dialog, ".gui-actions button:first-child");
       expect(getComputedStyle(dialog.querySelector(".gui-actions")!).justifyContent).toBe(
         "space-between",
       );
       expect(cancel.className.trim()).toBe("gui-button");
-      expect(cancel.textContent).toBe("No");
+      expect(cancel.textContent).toBe(locale.cancel);
       expect(document.activeElement).toBe(cancel);
+      expect(dialog.getAttribute("aria-label")).toBe(locale.title);
       expect(dialog.textContent).toContain(other.name);
       expect(dialog.textContent).not.toContain(first.name);
-      expect(dialog.textContent).toContain("項目と比較履歴も削除");
-      if (dismissal === "No") await click(dialog, controller, ".gui-actions button:first-child");
+      expect(dialog.textContent).toContain(locale.warning);
+      if (dismissal === "cancel")
+        await click(dialog, controller, ".gui-actions button:first-child");
       else await escapePrompt(dialog);
       expect(api.deleteList).not.toHaveBeenCalled();
       expect(controller.state.lists).toEqual([first, other]);
@@ -487,18 +509,24 @@ describe("desktop app interaction", () => {
       openListActions(root, row);
       await click(root, controller, opener);
     }
-    expect(button(promptDialog(), ".gui-actions .gui-danger:last-child").textContent).toBe("Yes");
+    expect(button(promptDialog(), ".gui-actions .gui-danger:last-child").textContent).toBe(
+      locale.confirm,
+    );
     await click(promptDialog(), controller, ".gui-danger");
     expect(api.deleteList).toHaveBeenCalledExactlyOnceWith(other.id);
     expect(controller.state.lists).toEqual([first]);
     expectUnchangedComparison();
   });
 
-  it("keeps destructive actions opt-in in English and treats the item name as text", async () => {
-    localStorage.setItem(languageStorageKey, "en");
+  it("keeps destructive actions opt-in after switching to English and treats the item name as text", async () => {
     const { root, controller, api, state } = setup();
     state.items[0]!.name = "<img src=x onerror=alert(1)>";
     await controller.initialize();
+    await click(root, controller, '[data-view="settings"]');
+    const language = root.querySelector<HTMLSelectElement>("#app-language")!;
+    language.value = "en";
+    language.dispatchEvent(new Event("change", { bubbles: true }));
+    await click(root, controller, ".gui-settings .gui-close");
     await click(root, controller, '[data-action="delete-item"][data-id="10"]');
     const dialog = promptDialog();
     expect(dialog.textContent).toContain(state.items[0]!.name);
@@ -2320,7 +2348,7 @@ describe("desktop app interaction", () => {
 
   it.each([
     ['[data-action="delete-item"][data-id="10"]', "deleteItem", "キャンセル"],
-    ['[data-action="delete-list"]', "deleteList", "No"],
+    ['[data-action="delete-list"]', "deleteList", "いいえ"],
     ['[data-action="reset-comparisons"]', "resetComparisons", "キャンセル"],
   ] as const)("reopens %s safely when %s fails", async (opener, method, dismiss) => {
     const { root, controller, api } = setup();
