@@ -247,13 +247,15 @@ describe("desktop app interaction", () => {
       expect(root.textContent).not.toContain(version);
       await click(root, controller, '[data-view="settings"]');
       const footer = root.querySelector(".gui-version");
-      await vi.waitFor(() => expect(footer?.textContent).toBe(`v${version}`));
-      expect(footer?.childElementCount).toBe(0);
+      await vi.waitFor(() =>
+        expect(footer?.querySelector("button")?.textContent).toBe(`v${version}`),
+      );
+      expect(footer?.querySelector("button")?.getAttribute("aria-label")).toContain(version);
       const language = root.querySelector<HTMLSelectElement>("#app-language")!;
       language.value = "en";
       language.dispatchEvent(new Event("change", { bubbles: true }));
       await vi.waitFor(() =>
-        expect(root.querySelector(".gui-version")?.textContent).toBe(`v${version}`),
+        expect(root.querySelector(".gui-version button")?.textContent).toBe(`v${version}`),
       );
       root.remove();
 
@@ -262,7 +264,7 @@ describe("desktop app interaction", () => {
       await restarted.controller.initialize();
       await click(restarted.root, restarted.controller, '[data-view="settings"]');
       await vi.waitFor(() =>
-        expect(restarted.root.querySelector(".gui-version")?.textContent).toBe("v7.8.9"),
+        expect(restarted.root.querySelector(".gui-version button")?.textContent).toBe("v7.8.9"),
       );
     } finally {
       clearMocks();
@@ -272,14 +274,33 @@ describe("desktop app interaction", () => {
 
   it("defers updates during initialization, unsaved item input and active dialogs", async () => {
     const states: boolean[] = [];
-    const start = vi.spyOn(updater, "startUpdater").mockImplementation((busy) => () => {
+    const start = vi.spyOn(updater, "startUpdater").mockImplementation((busy) => {
       states.push(busy());
+      return () => states.push(busy());
     });
     vi.stubGlobal("isTauri", true);
     try {
-      const { root, controller } = setup();
+      const { root, controller, api, state } = setup();
+      let finishLoading!: () => void;
+      api.listSummaries.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishLoading = () =>
+              resolve([
+                {
+                  id: state.id,
+                  name: state.name,
+                  itemCount: state.items.length,
+                  comparisonCount: 0,
+                  converged: false,
+                },
+              ]);
+          }),
+      );
       const ready = controller.initialize();
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
       expect(states.at(-1)).toBe(true);
+      finishLoading();
       await ready;
       expect(states.at(-1)).toBe(false);
       const input = root.querySelector<HTMLTextAreaElement>("#item-names")!;
