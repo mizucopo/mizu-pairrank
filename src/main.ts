@@ -745,8 +745,19 @@ export function mountApp(
           state.drafts.items.length > 0 ||
           state.testingProviders.length > 0 ||
           state.pendingSettings.size > 0 ||
-          Object.keys(state.settingErrors).length > 0,
+          Object.keys(state.settingErrors).length > 0 ||
+          !!document.querySelector(".gui-confirm[open], .gui-notice[open]"),
         { ...(value ? { gui } : {}), getLocale, translate: t, formatError: localizeUpdateError },
+      );
+      // Native dialog close events do not bubble. Refresh after focus restoration.
+      const refreshOnClose = () => {
+        if (root.isConnected) queueMicrotask(() => refreshUpdater?.());
+      };
+      document.addEventListener("close", refreshOnClose, true);
+      window.addEventListener(
+        "pagehide",
+        () => document.removeEventListener("close", refreshOnClose, true),
+        { once: true },
       );
     });
   }
