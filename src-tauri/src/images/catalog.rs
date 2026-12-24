@@ -1,5 +1,7 @@
 //! Catalogs and their selections are a single OS-store record. Only the
 //! current list and its random revision are shared with the webview.
+mod candidates;
+
 use super::{
     CONNECTION_CHANGED, CredentialKind, CredentialStore, ImageService, OpenAiAuthMode,
     OpenAiClient, SearchProvider, is_catalog_auth_error, verification,
@@ -25,6 +27,22 @@ pub(super) struct Catalog {
 }
 
 type Catalogs = BTreeMap<String, Catalog>;
+
+impl Catalog {
+    // Only normalize the active credential under its lock. Report a lost
+    // selection so the caller can persist it even when restoring an old list.
+    fn normalize(&mut self, store: &dyn CredentialStore) -> Result<bool, String> {
+        self.models.retain(|id| !candidates::unsupported(id));
+        self.models.sort_unstable();
+        self.models.dedup();
+        if self.selected.is_empty() || self.models.contains(&self.selected) {
+            return Ok(false);
+        }
+        verification::invalidate(store, PROVIDER, None)?;
+        self.selected.clear();
+        Ok(true)
+    }
+}
 
 pub(super) fn identity(
     store: &dyn CredentialStore,
@@ -54,11 +72,12 @@ fn key(mode: OpenAiAuthMode, identity: &str) -> String {
     }
 }
 
-fn load(store: &dyn CredentialStore) -> Result<Catalogs, String> {
+fn load(store: &dyn CredentialStore, active_key: &str) -> Result<Catalogs, String> {
     let Some(record) = store.get(CredentialKind::OpenAiCatalogs)? else {
         return Ok(Catalogs::default());
     };
-    let catalogs: Catalogs = serde_json::from_str(&record).map_err(|_| READ_ERROR.to_owned())?;
+    let mut catalogs: Catalogs =
+        serde_json::from_str(&record).map_err(|_| READ_ERROR.to_owned())?;
     for entry in catalogs.values() {
         if Uuid::try_parse(&entry.id).is_err()
             || entry
@@ -69,6 +88,11 @@ fn load(store: &dyn CredentialStore) -> Result<Catalogs, String> {
         {
             return Err(READ_ERROR.to_owned());
         }
+    }
+    if let Some(entry) = catalogs.get_mut(active_key)
+        && entry.normalize(store)?
+    {
+        save(store, &catalogs)?;
     }
     Ok(catalogs)
 }
@@ -83,7 +107,8 @@ pub(super) fn read(
     mode: OpenAiAuthMode,
     identity: &str,
 ) -> Result<Option<Catalog>, String> {
-    Ok(load(store)?.remove(&key(mode, identity)))
+    let key = key(mode, identity);
+    Ok(load(store, &key)?.remove(&key))
 }
 
 // The caller holds the OpenAI session lock. Never hold it over a network call.
@@ -129,9 +154,10 @@ impl ImageService {
                 return Ok((String::new(), auth_mode));
             };
             let identity = current_identity(store, auth_mode)?;
-            let mut catalogs = load(store)?;
+            let key = key(auth_mode, &identity);
+            let mut catalogs = load(store, &key)?;
             let entry = catalogs
-                .get_mut(&key(auth_mode, &identity))
+                .get_mut(&key)
                 .filter(|entry| Some(&entry.id) == catalog_id.as_ref())
                 .ok_or_else(|| CONNECTION_CHANGED.to_owned())?;
             if !entry.models.contains(&model) {
@@ -218,25 +244,20 @@ impl ImageService {
             if current_identity(store, auth_mode)? != identity {
                 return Err(CONNECTION_CHANGED.to_owned());
             }
-            let mut catalogs = load(store)?;
             let key = key(auth_mode, &identity);
+            let mut catalogs = load(store, &key)?;
             let previous = catalogs.remove(&key);
             if previous.as_ref().map(|entry| &entry.id) != revision.as_ref() {
                 return Err(CONNECTION_CHANGED.to_owned());
             }
-            let mut selected = previous.map(|entry| entry.selected).unwrap_or_default();
-            if !selected.is_empty() && !models.contains(&selected) {
-                verification::invalidate(store, PROVIDER, None)?;
-                selected.clear();
-            }
-            catalogs.insert(
-                key,
-                Catalog {
-                    id: Uuid::new_v4().to_string(),
-                    models: models.clone(),
-                    selected,
-                },
-            );
+            let mut entry = Catalog {
+                id: Uuid::new_v4().to_string(),
+                models,
+                selected: previous.map(|entry| entry.selected).unwrap_or_default(),
+            };
+            entry.normalize(store)?;
+            let models = entry.models.clone();
+            catalogs.insert(key, entry);
             save(store, &catalogs)?;
             Ok(models)
         })

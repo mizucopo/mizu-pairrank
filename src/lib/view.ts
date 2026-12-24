@@ -244,7 +244,9 @@ function openAiSettings(s: AppState): string {
     ? t("ChatGPTに接続してください")
     : models.length
       ? t("選択してください")
-      : t("モデル一覧を取得してください");
+      : ready && s.settings?.openaiCatalogId
+        ? t("選択できるモデルがありません")
+        : t("モデル一覧を取得してください");
   return `<article class="gui-section settings-card" data-provider="openai" aria-labelledby="openai-heading">
     <h3 class="gui-heading" id="openai-heading">OpenAI Image Search</h3>
     <label class="gui-label" for="openai-auth-mode">${t("取得方法")}</label>
@@ -321,8 +323,8 @@ export function destructiveConfirmation(s: AppState) {
         t("「{name}」を削除します。", { name }),
         t("このリストの項目と比較履歴も削除されます。"),
       ].join(" "),
-      cancelLabel: "No",
-      confirmLabel: "Yes",
+      cancelLabel: t("いいえ"),
+      confirmLabel: t("はい"),
     };
   }
   return {

@@ -576,16 +576,15 @@ export class AppController {
         if (!this.state.pendingSettings.size && !Object.keys(this.state.settingErrors).length)
           this.writeStatus?.("saved");
       }
-      this.state.openaiModels =
+      const catalogLoaded =
         settings.openaiAuthMode === this.state.openaiAuthMode &&
         settings.openaiConfigured &&
         settings.openaiCatalogId &&
         settings.errors?.openai === undefined &&
         (settings.openaiAuthMode === "api" ||
-          (settings.chatgptConnected && settings.chatgptSharing))
-          ? settings.openaiModels
-          : [];
-      if (this.state.openaiModels.length) this.hasLoadedOpenAiCatalog = true;
+          (settings.chatgptConnected && settings.chatgptSharing));
+      this.state.openaiModels = catalogLoaded ? settings.openaiModels : [];
+      if (catalogLoaded) this.hasLoadedOpenAiCatalog = true;
       this.state.drafts.openaiModel = this.state.openaiModels.includes(settings.openaiModel)
         ? settings.openaiModel
         : "";

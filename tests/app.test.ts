@@ -21,7 +21,7 @@ import type {
 
 const catalog = {
   openaiCatalogId: "catalog-id",
-  openaiModels: ["saved-model", "replacement-model"],
+  openaiModels: ["replacement-model", "saved-model"],
   openaiModel: "saved-model",
 };
 
@@ -247,13 +247,15 @@ describe("desktop app interaction", () => {
       expect(root.textContent).not.toContain(version);
       await click(root, controller, '[data-view="settings"]');
       const footer = root.querySelector(".gui-version");
-      await vi.waitFor(() => expect(footer?.textContent).toBe(`v${version}`));
-      expect(footer?.childElementCount).toBe(0);
+      await vi.waitFor(() =>
+        expect(footer?.querySelector("button")?.textContent).toBe(`v${version}`),
+      );
+      expect(footer?.querySelector("button")?.getAttribute("aria-label")).toContain(version);
       const language = root.querySelector<HTMLSelectElement>("#app-language")!;
       language.value = "en";
       language.dispatchEvent(new Event("change", { bubbles: true }));
       await vi.waitFor(() =>
-        expect(root.querySelector(".gui-version")?.textContent).toBe(`v${version}`),
+        expect(root.querySelector(".gui-version button")?.textContent).toBe(`v${version}`),
       );
       root.remove();
 
@@ -262,7 +264,7 @@ describe("desktop app interaction", () => {
       await restarted.controller.initialize();
       await click(restarted.root, restarted.controller, '[data-view="settings"]');
       await vi.waitFor(() =>
-        expect(restarted.root.querySelector(".gui-version")?.textContent).toBe("v7.8.9"),
+        expect(restarted.root.querySelector(".gui-version button")?.textContent).toBe("v7.8.9"),
       );
     } finally {
       clearMocks();
@@ -272,14 +274,33 @@ describe("desktop app interaction", () => {
 
   it("defers updates during initialization, unsaved item input and active dialogs", async () => {
     const states: boolean[] = [];
-    const start = vi.spyOn(updater, "startUpdater").mockImplementation((busy) => () => {
+    const start = vi.spyOn(updater, "startUpdater").mockImplementation((busy) => {
       states.push(busy());
+      return () => states.push(busy());
     });
     vi.stubGlobal("isTauri", true);
     try {
-      const { root, controller } = setup();
+      const { root, controller, api, state } = setup();
+      let finishLoading!: () => void;
+      api.listSummaries.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finishLoading = () =>
+              resolve([
+                {
+                  id: state.id,
+                  name: state.name,
+                  itemCount: state.items.length,
+                  comparisonCount: 0,
+                  converged: false,
+                },
+              ]);
+          }),
+      );
       const ready = controller.initialize();
+      await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
       expect(states.at(-1)).toBe(true);
+      finishLoading();
       await ready;
       expect(states.at(-1)).toBe(false);
       const input = root.querySelector<HTMLTextAreaElement>("#item-names")!;
@@ -439,25 +460,47 @@ describe("desktop app interaction", () => {
     expectUnchangedComparison();
   });
 
-  it("focuses No and deletes only the right-clicked list after Yes", async () => {
+  it.each([
+    {
+      lang: "ja",
+      system: "en-US",
+      title: "リストを削除しますか？",
+      warning: "項目と比較履歴も削除",
+      cancel: "いいえ",
+      confirm: "はい",
+    },
+    {
+      lang: "en",
+      system: "ja-JP",
+      title: "Delete this list?",
+      warning: "items and comparison history",
+      cancel: "No",
+      confirm: "Yes",
+    },
+  ])("confirms deletion of the right-clicked list in $lang", async (locale) => {
     loadStyles();
+    const languages = vi.spyOn(navigator, "languages", "get").mockReturnValue([locale.system]);
+    onTestFinished(() => languages.mockRestore());
+    localStorage.setItem(languageStorageKey, locale.lang);
     const { root, controller, api, first, other, row, expectUnchangedComparison } =
       await menuForOtherList();
     const opener = '[data-action="delete-list"]';
     await click(root, controller, opener);
-    for (const dismissal of ["No", "Escape"]) {
+    for (const dismissal of ["cancel", "Escape"]) {
       const dialog = promptDialog();
       const cancel = button(dialog, ".gui-actions button:first-child");
       expect(getComputedStyle(dialog.querySelector(".gui-actions")!).justifyContent).toBe(
         "space-between",
       );
       expect(cancel.className.trim()).toBe("gui-button");
-      expect(cancel.textContent).toBe("No");
+      expect(cancel.textContent).toBe(locale.cancel);
       expect(document.activeElement).toBe(cancel);
+      expect(dialog.getAttribute("aria-label")).toBe(locale.title);
       expect(dialog.textContent).toContain(other.name);
       expect(dialog.textContent).not.toContain(first.name);
-      expect(dialog.textContent).toContain("項目と比較履歴も削除");
-      if (dismissal === "No") await click(dialog, controller, ".gui-actions button:first-child");
+      expect(dialog.textContent).toContain(locale.warning);
+      if (dismissal === "cancel")
+        await click(dialog, controller, ".gui-actions button:first-child");
       else await escapePrompt(dialog);
       expect(api.deleteList).not.toHaveBeenCalled();
       expect(controller.state.lists).toEqual([first, other]);
@@ -466,18 +509,24 @@ describe("desktop app interaction", () => {
       openListActions(root, row);
       await click(root, controller, opener);
     }
-    expect(button(promptDialog(), ".gui-actions .gui-danger:last-child").textContent).toBe("Yes");
+    expect(button(promptDialog(), ".gui-actions .gui-danger:last-child").textContent).toBe(
+      locale.confirm,
+    );
     await click(promptDialog(), controller, ".gui-danger");
     expect(api.deleteList).toHaveBeenCalledExactlyOnceWith(other.id);
     expect(controller.state.lists).toEqual([first]);
     expectUnchangedComparison();
   });
 
-  it("keeps destructive actions opt-in in English and treats the item name as text", async () => {
-    localStorage.setItem(languageStorageKey, "en");
+  it("keeps destructive actions opt-in after switching to English and treats the item name as text", async () => {
     const { root, controller, api, state } = setup();
     state.items[0]!.name = "<img src=x onerror=alert(1)>";
     await controller.initialize();
+    await click(root, controller, '[data-view="settings"]');
+    const language = root.querySelector<HTMLSelectElement>("#app-language")!;
+    language.value = "en";
+    language.dispatchEvent(new Event("change", { bubbles: true }));
+    await click(root, controller, ".gui-settings .gui-close");
     await click(root, controller, '[data-action="delete-item"][data-id="10"]');
     const dialog = promptDialog();
     expect(dialog.textContent).toContain(state.items[0]!.name);
@@ -2299,7 +2348,7 @@ describe("desktop app interaction", () => {
 
   it.each([
     ['[data-action="delete-item"][data-id="10"]', "deleteItem", "キャンセル"],
-    ['[data-action="delete-list"]', "deleteList", "No"],
+    ['[data-action="delete-list"]', "deleteList", "いいえ"],
     ['[data-action="reset-comparisons"]', "resetComparisons", "キャンセル"],
   ] as const)("reopens %s safely when %s fails", async (opener, method, dismiss) => {
     const { root, controller, api } = setup();
@@ -4063,6 +4112,29 @@ describe("OpenAI search interactions", () => {
       expect(api.openAiModels).toHaveBeenCalledTimes(2);
       expect([...modelSelector(root).options].map((o) => o.value)).toContain("retry-model");
       expect(getComputedStyle(button(root, selector)).cursor).toBe("pointer");
+    },
+  );
+
+  it.each(["api", "chatgpt"] as const)(
+    "shows an empty %s catalog without selecting or testing another model",
+    async (mode) => {
+      const { root, controller, api } = setup();
+      api.searchSettings.mockResolvedValueOnce({ ...authenticated(mode), ...catalog });
+      await controller.initialize();
+      await click(root, controller, '[data-view="settings"]');
+      expect(modelSelector(root).value).toBe("saved-model");
+      api.openAiModels.mockResolvedValueOnce([]);
+      api.searchSettings.mockResolvedValueOnce({
+        ...authenticated(mode),
+        openaiCatalogId: "empty",
+      });
+      await click(root, controller, fetchModels);
+      expect(modelSelector(root).disabled).toBe(true);
+      expect(modelSelector(root).value).toBe("");
+      expect(modelSelector(root).textContent).toContain("選択できるモデルがありません");
+      expect(button(root, fetchModels).disabled).toBe(false);
+      expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+      expect(api.testSearchConnection).not.toHaveBeenCalled();
     },
   );
 
