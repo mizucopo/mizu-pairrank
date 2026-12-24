@@ -59,13 +59,6 @@ export function mountApp(
   const close = panel.querySelector<HTMLButtonElement>(".gui-close")!;
   const version = panel.querySelector<HTMLElement>(".gui-version")!;
   version.hidden = true;
-  if (appVersion)
-    void appVersion.then((value) => {
-      if (value) {
-        version.textContent = "v" + value;
-        version.hidden = false;
-      }
-    });
   gear.dataset.view = "settings";
   // The shared button calls showModal on click. Attach it within our delegated event tree first.
   gear.addEventListener("click", () => root.append(panel), true);
@@ -737,20 +730,25 @@ export function mountApp(
     true,
   );
   render();
-  if (isTauri()) {
-    const state = controller.state;
-    refreshUpdater = startUpdater(
-      () =>
-        state.busy ||
-        state.modal !== null ||
-        state.view === "settings" ||
-        state.bulkRun !== null ||
-        state.drafts.items.length > 0 ||
-        state.testingProviders.length > 0 ||
-        state.pendingSettings.size > 0 ||
-        Object.keys(state.settingErrors).length > 0,
-      { getLocale, translate: t, formatError: localizeUpdateError },
-    );
+  if (appVersion) {
+    void appVersion.then((value) => {
+      if (value) {
+        gui.version = value;
+        version.hidden = false;
+      }
+      const state = controller.state;
+      refreshUpdater = startUpdater(
+        () =>
+          state.busy ||
+          state.modal !== null ||
+          state.bulkRun !== null ||
+          state.drafts.items.length > 0 ||
+          state.testingProviders.length > 0 ||
+          state.pendingSettings.size > 0 ||
+          Object.keys(state.settingErrors).length > 0,
+        { ...(value ? { gui } : {}), getLocale, translate: t, formatError: localizeUpdateError },
+      );
+    });
   }
   return controller;
 }

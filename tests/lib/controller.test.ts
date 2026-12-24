@@ -16,7 +16,7 @@ import type {
 
 const catalog = {
   openaiCatalogId: "catalog-id",
-  openaiModels: ["saved-model", "replacement-model"],
+  openaiModels: ["replacement-model", "saved-model"],
   openaiModel: "saved-model",
 };
 
@@ -4088,6 +4088,28 @@ describe("OpenAI image search settings", () => {
     await controller.testSearchConnection("openai");
     expect(api.testSearchConnection).not.toHaveBeenCalled();
     expect(api.saveOpenAiSettings).not.toHaveBeenCalled();
+  });
+
+  it("restores another key's models even if all candidates in the first catalog were excluded", async () => {
+    const api = backend();
+    api.searchSettings
+      .mockResolvedValueOnce({
+        ...connected,
+        openaiModels: [],
+        openaiModel: "",
+        verifiedProviders: ["brave"],
+      })
+      .mockResolvedValueOnce(connected);
+    const controller = new AppController(api, vi.fn());
+    await controller.navigate("settings");
+    expect(controller.state.drafts.openaiModel).toBe("");
+    controller.editSearchSetting("openai", "another-key");
+    await controller.flushSettings();
+    expect(controller.state.openaiModels).toEqual(catalog.openaiModels);
+    expect(controller.state.drafts.openaiModel).toBe("saved-model");
+    expect(api.openAiModels).not.toHaveBeenCalled();
+    expect(api.testSearchConnection).not.toHaveBeenCalled();
+    expect(controller.availableBulkProviders()).toEqual(["brave"]);
   });
 
   it("restores only the matching API key's models when switching keys and clears them on removal", async () => {

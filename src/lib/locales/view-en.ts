@@ -5,7 +5,12 @@ export const viewEn: Record<string, string> = {
   新しいバージョン: "New version",
   あとで: "Later",
   このバージョンはスキップ: "Skip this version",
-  "ZIP をダウンロード": "Download ZIP",
+  ダウンロード: "Download",
+  新しいバージョンを確認: "Check for updates",
+  最新版を使用しています: "You are using the latest version",
+  "現在のバージョン：{version}": "Current version: {version}",
+  バージョンを確認できませんでした: "Could not check for updates",
+  "時間をおいて、もう一度お試しください。": "Please try again later.",
   "保存先とファイル名を選べます。展開とインストールは手動で行ってください。":
     "Choose where to save the ZIP and what to name it. Extract and install the update manually.",
   設定を読み込む: "Load settings",
@@ -61,6 +66,7 @@ export const viewEn: Record<string, string> = {
     "“Love” means a strong preference. “Like” means a slight preference.",
   "あなたの Tier 表": "Your tier list",
   あなたのランキング: "Your ranking",
+  いいえ: "No",
   "ここで作成したタグは、この項目にも付きます。":
     "Tags created here will also be added to this item.",
   "このアプリへの共有を許可するため、もう一度接続してください。":
@@ -71,6 +77,7 @@ export const viewEn: Record<string, string> = {
   "どちらが好きかを答えると、少しずつ順位が見えてきます。":
     "Choose which you prefer, and your ranking will gradually take shape.",
   "どちらが好きですか？": "Which do you prefer?",
+  はい: "Yes",
   "ふたつを比べて、ひとつ選ぶ。": "Compare two. Choose one.",
   "ほぼ確定 ✓": "Nearly settled ✓",
   "インポートしています…": "Importing…",
@@ -112,6 +119,7 @@ export const viewEn: Record<string, string> = {
   "モデル・取得方法を変更": "Change model and access method",
   モデル一覧を取得: "Fetch model list",
   モデル一覧を取得してください: "Fetch the model list first",
+  選択できるモデルがありません: "No models available to select",
   ChatGPTに接続してください: "Connect to ChatGPT first",
   ランキング: "Ranking",
   リスト: "Lists",

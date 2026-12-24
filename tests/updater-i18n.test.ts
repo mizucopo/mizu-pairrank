@@ -66,7 +66,7 @@ describe("localized update offers", () => {
     const { dialog, skip } = await offerUpdate();
     const english = locale === "en";
     expect(dialog.lang).toBe(locale);
-    expect(dialog.querySelector("header p")?.textContent).toBe(
+    expect(dialog.querySelector("header")?.textContent).toBe(
       english ? "Software update" : "アップデート",
     );
     expect(dialog.querySelector("h2")?.textContent).toBe(
@@ -84,11 +84,11 @@ describe("localized update offers", () => {
     );
     expect([...dialog.querySelectorAll("footer button")].map((item) => item.textContent)).toEqual(
       english
-        ? ["Skip this version", "Later", "Download ZIP"]
-        : ["このバージョンはスキップ", "あとで", "ZIP をダウンロード"],
+        ? ["Later", "Skip this version", "Download"]
+        : ["あとで", "このバージョンはスキップ", "ダウンロード"],
     );
-    const close = dialog.querySelector<HTMLButtonElement>("header button")!;
-    expect(close.getAttribute("aria-label")).toBe(english ? "Close" : "閉じる");
+    expect(dialog.querySelector("header button")).toBeNull();
+    const close = dialog.querySelector<HTMLButtonElement>("[autofocus]")!;
     close.click();
     expect(dialog.isConnected).toBe(false);
     expect(skip).not.toHaveBeenCalled();
@@ -116,7 +116,7 @@ describe("localized update offers", () => {
     expect(status.textContent).toBe("");
     await changeLanguage("en");
     expect(status.textContent).toBe("");
-    expect(save.textContent).toBe("Download ZIP");
+    expect(save.textContent).toBe("Download");
     expect(save.disabled).toBe(false);
     const path = "/Downloads/テスト {path} $&.zip";
     download.mockResolvedValueOnce(path);
