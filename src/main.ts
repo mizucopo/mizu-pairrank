@@ -445,11 +445,18 @@ export function mountApp(
         break;
     }
   });
+  function refreshAfterClose(): void {
+    // Let the closing control restore focus or open its follow-up confirmation first.
+    queueMicrotask(() => {
+      if (root.isConnected) refreshUpdater?.();
+    });
+  }
   function closeListActions(): void {
     const trigger = listActionsTrigger();
     if (!trigger) return;
     trigger.setAttribute("aria-expanded", "false");
     root.querySelector<HTMLElement>("#list-actions")!.hidden = true;
+    refreshAfterClose();
   }
   function openListActions(trigger: HTMLButtonElement, x: number, y: number): void {
     const actions = root.querySelector<HTMLElement>("#list-actions");
@@ -463,6 +470,7 @@ export function mountApp(
       Math.max(4, Math.min(y, window.innerHeight - actions.offsetHeight - 4)) + "px";
     actions.scrollTop = 0;
     actions.querySelector("button")?.focus({ preventScroll: true });
+    refreshUpdater?.();
   }
   root.addEventListener("contextmenu", (event) => {
     const target = event.target;
@@ -741,7 +749,7 @@ export function mountApp(
         () =>
           state.busy ||
           state.modal !== null ||
-          state.bulkRun !== null ||
+          listActionsTrigger() !== null ||
           state.drafts.items.length > 0 ||
           state.testingProviders.length > 0 ||
           state.pendingSettings.size > 0 ||
@@ -749,14 +757,11 @@ export function mountApp(
           !!document.querySelector(".gui-confirm[open], .gui-notice[open]"),
         { ...(value ? { gui } : {}), getLocale, translate: t, formatError: localizeUpdateError },
       );
-      // Native dialog close events do not bubble. Refresh after focus restoration.
-      const refreshOnClose = () => {
-        if (root.isConnected) queueMicrotask(() => refreshUpdater?.());
-      };
-      document.addEventListener("close", refreshOnClose, true);
+      // Native dialog close events do not bubble.
+      document.addEventListener("close", refreshAfterClose, true);
       window.addEventListener(
         "pagehide",
-        () => document.removeEventListener("close", refreshOnClose, true),
+        () => document.removeEventListener("close", refreshAfterClose, true),
         { once: true },
       );
     });

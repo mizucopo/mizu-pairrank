@@ -272,7 +272,7 @@ describe("desktop app interaction", () => {
     }
   });
 
-  it("defers updates during initialization, unsaved item input and active dialogs", async () => {
+  it("defers updates only while work, unsaved input, menus or dialogs are active", async () => {
     const states: boolean[] = [];
     const start = vi.spyOn(updater, "startUpdater").mockImplementation((busy) => {
       states.push(busy());
@@ -314,11 +314,85 @@ describe("desktop app interaction", () => {
       expect(states.at(-1)).toBe(true);
       controller.closeModal();
       expect(states.at(-1)).toBe(false);
+      openListActions(root);
+      expect(states.at(-1)).toBe(true);
+      root.click();
+      await Promise.resolve();
+      expect(states.at(-1)).toBe(false);
+
+      // A list deleted in another window closes the bulk dialog during its final refresh.
+      api.searchSettings.mockResolvedValueOnce({
+        ...openAiSettings,
+        braveConfigured: true,
+        verifiedProviders: ["brave"],
+        defaultProvider: "brave",
+      });
+      await controller.navigate("settings");
+      await controller.navigate("items");
+      controller.openBulkImages();
+      api.getList.mockRejectedValueOnce(new Error("リストが見つかりません。"));
+      api.listSummaries.mockResolvedValueOnce([]);
+      await controller.runBulkImages();
+      expect(controller.state.active).toBeNull();
+      expect(states.at(-1)).toBe(false);
       expect(start).toHaveBeenCalledOnce();
     } finally {
       vi.unstubAllGlobals();
       start.mockRestore();
     }
+  });
+
+  it.each([
+    { result: null, title: "最新版を使用しています" },
+    { result: new Error("offline"), title: "バージョンを確認できませんでした" },
+    {
+      result: { rid: 7, currentVersion: "1.0.0", version: "1.0.1", skipped: true },
+      title: "新しいバージョンがあります",
+    },
+  ])("shows $title once after list actions and confirmation", async ({ result, title }) => {
+    vi.stubGlobal("isTauri", true);
+    onTestFinished(() => {
+      clearMocks();
+      vi.unstubAllGlobals();
+    });
+    let respond!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      respond = resolve;
+    });
+    const check = vi
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => {
+        await pending;
+        if (result instanceof Error) throw result;
+        return result;
+      });
+    mockIPC((command) => {
+      if (command === "plugin:app|version") return "1.0.0";
+      if (command === "check_update") return check();
+    });
+    const { root, controller } = setup();
+    await controller.initialize();
+    await click(root, controller, '[data-view="settings"]');
+    button(root, ".gui-version button").click();
+    await click(root, controller, ".gui-settings .gui-close");
+    openListActions(root);
+    respond();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(button(root, "#list-actions button"));
+    expect(document.querySelector("dialog[open]")).toBeNull();
+
+    await click(root, controller, '[data-action="delete-list"]');
+    const confirmation = promptDialog();
+    expect(document.activeElement).toBe(button(confirmation, ".gui-actions button"));
+    expect(document.querySelectorAll("dialog[open]")).toHaveLength(1);
+    await escapePrompt(confirmation);
+    const dialog = document.querySelector<HTMLDialogElement>("dialog[open]")!;
+    expect(dialog.querySelector("h2")?.textContent).toBe(title);
+    button(dialog, "footer button").click();
+    await controller.navigate("items");
+    expect(document.querySelector("dialog[open]")).toBeNull();
+    expect(check).toHaveBeenCalledTimes(2);
   });
 
   it("opens list actions in order on right click and dismisses them on outside click or focus change", async () => {
