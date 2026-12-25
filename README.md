@@ -9,13 +9,36 @@
 
 6.0.0 より前の版をお使いの方は、更新前に[旧版からの移行ガイド](docs/migration.md)をご覧ください。
 
+macOS 版は Homebrew、ZIP ともにアドホック署名で、Apple の公証を受けていません。初めて開くときに Gatekeeper が起動を止めた場合は、配布元を確認し、[Apple の案内](https://support.apple.com/ja-jp/102445)に従ってください。「ドキュメント」フォルダーへのアクセスを求められたら、リストや画像の保存に必要なため許可してください。
+
+### Homebrew（Apple Silicon Mac）
+
+[Homebrew](https://brew.sh/ja/) をインストールした Mac で、ターミナルを開いて次のコマンドを実行します。
+
+```bash
+brew install --cask mizucopo/tap/mizu-pairrank
+```
+
+Tap の追加が必要な場合は `brew tap mizucopo/tap` を実行してから再試行します。信頼の確認を求められたら、[配布元の Cask](https://github.com/mizucopo/homebrew-tap/blob/main/Casks/mizu-pairrank.rb) を確認し、表示された `brew trust` の案内に従ってください。
+
+Finder の「アプリケーション」フォルダーから `Mizu Pairrank.app` を開き、[使い方](#使い方)に沿って最初のリストを作成します。
+
+#### Homebrew で更新する
+
+アプリを終了してから次のコマンドを実行し、更新後にもう一度開きます。アプリの更新画面から ZIP をダウンロードする必要はありません。
+
+```bash
+brew update
+brew upgrade --cask mizucopo/tap/mizu-pairrank
+```
+
+### GitHub Releases の ZIP
+
 [最新の安定版](https://github.com/mizucopo/mizu-pairrank/releases/latest)の「Assets」から、お使いのパソコンに合う ZIP をダウンロードしてください。「Source code」にはアプリが入っていません。
 
 - **Windows**: 通常は `-windows-x64.zip` で終わる ZIP、ARM搭載PCは `-windows-arm64.zip` で終わる ZIP を選び、展開したフォルダー内のアプリ（`.exe`）を起動します。
 - **macOS（Apple Silicon）**: `-macos-arm64.zip` で終わる ZIP を選び、展開した `Mizu Pairrank.app` を「アプリケーション」フォルダーに移して起動します。
 - **Linux（x86_64）**: `-linux-x86_64.zip` で終わる ZIP を展開し、[下の手順](#linux-での起動)で AppImage を起動します。
-
-[画像検索の設定](docs/user-guide.md#画像検索)は任意です。OpenAI を使う場合は初回にモデル一覧を取得して選択してください。画像なしでも、手元の画像を登録しても使えます。
 
 ### Linux での起動
 
@@ -39,7 +62,9 @@ chmod +x mizu-pairrank.AppImage
 
 ### 1. 比べたい項目を登録
 
-リストを作り、項目名を追加します。改行区切りの一括登録に対応し、画像やタグも付けられます。
+「最初のリストを作成」を選び、リスト名を入力して「作成」を押します。比べたい項目名を改行で区切って2つ以上入力し、「項目を追加」を押します。あとから画像やタグも付けられます。
+
+[画像検索の設定](docs/user-guide.md#画像検索)は任意です。画像なしでも、手元の画像を登録しても使えます。OpenAI で検索する場合は、初回に「モデル一覧を取得」を押し、モデルを選んで「疎通テスト」を実行してください。テストにも利用料金や利用制限が適用されます。
 
 ![項目画面：リスト内の項目を画像やタグと一緒に管理](docs/images/items.png)
 
