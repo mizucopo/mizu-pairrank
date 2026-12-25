@@ -27,12 +27,7 @@
 
 ### Homebrew Cask で更新する場合
 
-macOS（Apple Silicon）で Homebrew Cask から導入した場合は、引き続き Homebrew で更新できます。新版が Tap に反映されたら、次の順に実行してからアプリを起動します。
-
-```bash
-brew update
-brew upgrade --cask mizucopo/tap/mizu-pairrank
-```
+macOS（Apple Silicon）で Homebrew Cask から導入した場合は、新版が Tap に反映されたら [Homebrew の更新手順](../README.md#homebrew-で更新する)に従い、アプリを起動します。
 
 ## データと設定の確認
 
