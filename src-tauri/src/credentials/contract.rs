@@ -3,7 +3,11 @@ use super::{
     CredentialKind, CredentialStore, SystemCredentials, SystemVault, bundle, require_api_key,
 };
 use crate::{images::SearchProvider, rating, storage::PreparedAppData};
-use keyring::{Entry, Error, credential::CredentialApi};
+#[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd")))]
+use keyring::credential::CredentialApi;
+use keyring::{Entry, Error};
+#[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+use keyring_core::{self as keyring, api::CredentialApi};
 use std::{
     any::Any,
     collections::HashMap,
@@ -118,6 +122,16 @@ impl CredentialApi for FakeEntry {
         Ok(())
     }
 
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+    fn get_credential(&self) -> keyring::Result<Option<Arc<keyring::Credential>>> {
+        self.get_secret().map(|_| None)
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+    fn get_specifiers(&self) -> Option<ItemId> {
+        Some(self.id.clone())
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }
@@ -169,6 +183,7 @@ impl CredentialHarness {
         let app_data = Arc::new(PreparedAppData::open(directory.path().to_owned()).unwrap());
         let mut vault = SystemVault::new(service);
         vault.windows = windows;
+        vault.can_confirm_absence = || true;
         vault.open = Arc::new(move |requested_service, account| {
             assert_eq!(requested_service, service);
             let mut keyring = state.lock().unwrap();
@@ -184,11 +199,16 @@ impl CredentialHarness {
                     "store unavailable",
                 ))));
             }
-            Ok(Entry::new_with_credential(Box::new(FakeEntry {
+            let entry = FakeEntry {
                 state: state.clone(),
                 id: (service.into(), account.into()),
                 windows,
-            })))
+            };
+            #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+            let credential = Arc::new(entry);
+            #[cfg(not(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd")))]
+            let credential = Box::new(entry);
+            Ok(Entry::new_with_credential(credential))
         });
         let credentials = SystemCredentials::new(app_data.clone(), vault);
         #[cfg(unix)]
@@ -326,6 +346,99 @@ mod tests {
             (SearchVerification(SearchProvider::Brave), "brave-check"),
             (SearchVerification(SearchProvider::Openai), "openai-check"),
         ]
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+    #[test]
+    fn secret_service_updates_the_existing_keyring_3_bundle_in_place() {
+        use super::super::system_vault::secret_service_entry;
+
+        struct SecretService(Arc<Mutex<Keyring>>);
+        impl keyring::api::CredentialStoreApi for SecretService {
+            fn build(
+                &self,
+                service: &str,
+                user: &str,
+                modifiers: Option<&HashMap<&str, &str>>,
+            ) -> keyring::Result<Entry> {
+                assert_eq!(modifiers, Some(&HashMap::from([("target", "default")])));
+                Ok(Entry::new_with_credential(Arc::new(FakeEntry {
+                    state: self.0.clone(),
+                    id: (service.into(), user.into()),
+                    windows: false,
+                })))
+            }
+
+            fn vendor(&self) -> String {
+                "test".into()
+            }
+            fn id(&self) -> String {
+                "test".into()
+            }
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+
+        let state = Arc::new(Mutex::new(Keyring::default()));
+        let id = (PRODUCTION.into(), "credentials-v1".into());
+        state.lock().unwrap().items.insert(
+            id.clone(),
+            br#"{"version":1,"values":{"brave-image-search":"dummy-a","openai-image-search":"dummy-b"}}"#.to_vec(),
+        );
+        let open = || {
+            let store = SecretService(state.clone());
+            let mut vault = SystemVault::new(PRODUCTION);
+            vault.open = Arc::new(move |service, user| secret_service_entry(&store, service, user));
+            vault.can_confirm_absence = || true;
+            vault
+        };
+        let vault = open();
+        assert_eq!(
+            bundle::get(&vault, "brave-image-search")
+                .unwrap()
+                .as_deref(),
+            Some("dummy-a")
+        );
+        bundle::set(&vault, "brave-image-search", "updated").unwrap();
+        let reopened = open();
+        assert_eq!(
+            bundle::get(&reopened, "brave-image-search")
+                .unwrap()
+                .as_deref(),
+            Some("updated")
+        );
+        assert_eq!(
+            bundle::get(&reopened, "openai-image-search")
+                .unwrap()
+                .as_deref(),
+            Some("dummy-b")
+        );
+        assert_eq!(state.lock().unwrap().items.len(), 1);
+        bundle::set(&reopened, "brave-image-search", "").unwrap();
+        assert!(state.lock().unwrap().items.contains_key(&id));
+        bundle::set(&reopened, "openai-image-search", "").unwrap();
+        assert!(state.lock().unwrap().items.is_empty());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd", target_os = "openbsd"))]
+    #[test]
+    fn empty_search_without_a_usable_default_collection_is_an_error() {
+        use bundle::Store;
+        let mut vault = SystemVault::new(PRODUCTION);
+        vault.open = Arc::new(|service, user| {
+            Ok(Entry::new_with_credential(Arc::new(FakeEntry {
+                state: Arc::default(),
+                id: (service.into(), user.into()),
+                windows: false,
+            })))
+        });
+        vault.can_confirm_absence = || false;
+        assert!(vault.read(bundle::BUNDLE_ACCOUNT).is_err());
+        assert!(vault.remove(bundle::BUNDLE_ACCOUNT).is_err());
+        vault.can_confirm_absence = || true;
+        assert_eq!(vault.read(bundle::BUNDLE_ACCOUNT).unwrap(), None);
+        vault.remove(bundle::BUNDLE_ACCOUNT).unwrap();
     }
 
     #[test]
