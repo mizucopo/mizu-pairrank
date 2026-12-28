@@ -30,7 +30,6 @@ export const viewEn: Record<string, string> = {
   "ChatGPTプランの利用制限が適用されます。": "Your ChatGPT plan's usage limits apply.",
   "ChatGPTプラン（未接続）": "ChatGPT plan (not connected)",
   "Tier 表": "Tier list",
-  "Web上の画像を検索し、候補を表示します。": "Search the web for images and display results.",
   "Mizu Pairrank でエクスポートした ZIP ファイルから、リスト名・項目名・タグを取り込みます。画像が含まれる場合は画像も取り込みます。":
     "Import list names, item names, and tags from a ZIP file exported by Mizu Pairrank. Images are imported if included.",
   "{count} 件": "{count} items",
@@ -134,7 +133,6 @@ export const viewEn: Record<string, string> = {
     "The list name, items, tags, and images will remain. Rankings will return to the order items were added.",
   リセットする: "Reset",
   "・": "·",
-  "一括処理が完了しました。": "Bulk processing complete.",
   一括登録を開始: "Start adding images",
   作成: "Create",
   "例：好きなゲーム": "Example: Favorite games",
@@ -155,7 +153,6 @@ export const viewEn: Record<string, string> = {
   削除する: "Delete",
   取得方法: "Access method",
   名前: "Name",
-  名前の一部を入力: "Enter part of a name",
   名前を変更: "Rename",
   変更を保存: "Save changes",
   "好き、を並べよう。": "Put your favorites in order.",
@@ -210,7 +207,6 @@ export const viewEn: Record<string, string> = {
   画像: "Image",
   "画像が見つかりませんでした。検索語や検索元を変えてみてください。":
     "No images found. Try a different query or search provider.",
-  画像なしでも比較できます: "You can compare without images",
   画像なしにする: "Remove image",
   "画像は既定では含みません。再配布できる権利のある画像だけを含めてください。":
     "Images are excluded by default. Only include images you have the right to redistribute.",
@@ -247,7 +243,6 @@ export const viewEn: Record<string, string> = {
   "評価と「順位ほぼ確定」の判定は、タグの表示に関係なくリスト全体で行います。":
     "Ratings and ranking stability are calculated for the entire list, regardless of the tag filter.",
   "資格情報ストアから読み取れませんでした。": "Could not read from the credential store.",
-  "途中で停止しました。": "Stopped before completion.",
   "選択したタグをすべて持つ項目はありません。": "No items have all the selected tags.",
   "選択したタグをすべて持つ項目を表示します。もう一度クリックすると解除できます。":
     "Show items with all selected tags. Click a tag again to clear it.",
