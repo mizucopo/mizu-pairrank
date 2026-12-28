@@ -184,7 +184,6 @@ export const backendEn: Record<string, string> = {
     "Could not read a saved image. You can try again without images.",
   "検索サービスの応答を読み取れませんでした。": "Could not read the search service response.",
   "検索サービスの応答形式が正しくありません。": "The search service response format is invalid.",
-  "ページに代表画像がありません。": "The page has no representative image.",
   "画像のプレビューを作成できませんでした。": "Could not create an image preview.",
   "画像を読み取れませんでした。PNG・JPEG・WebPに対応しています。":
     "Could not read the image. PNG, JPEG, and WebP are supported.",
