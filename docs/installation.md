@@ -39,3 +39,9 @@ chmod +x mizu-pairrank.AppImage
 ```
 
 起動後は[利用ガイド](user-guide.md)に沿って最初のリストを作成できます。
+
+## 関連文書
+
+- [旧版からの移行ガイド](migration.md)
+- [通常の更新とバックアップ](data-maintenance.md)
+- [共通アップデーターの操作](tauri-updater.md)

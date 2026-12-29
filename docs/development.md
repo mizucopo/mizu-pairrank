@@ -54,3 +54,16 @@ pdfmake の更新候補が出たら、保守担当が採用中の版と候補版
 プレースホルダーを使い、HTML に入れる利用者の入力は描画時にエスケープします。
 リスト名・項目名・タグ名や保存データ、バックエンドのエラー判定用文字列は翻訳しません。
 言語設定は `pairrank.language` として端末の WebView のローカルストレージに保存します。
+
+## 関連文書
+
+- [言語の共通設定](language-configuration.md)
+  - [TypeScript と Tauri のチェック](../.codex/languages/typescript.md)
+  - [Rust のセットアップ](../.codex/languages/rust.md)
+- [Tauri GUI の組み込み](tauri-gui.md)
+- [認証情報の保管](tauri-credentials.md)
+- [ネイティブ PR 検証](native-pr-checks.md)
+  - [依存関係のセキュリティ検査](security-checks.md)
+- [画像検索の認証情報の検証](credential-verification.md)
+- [紹介画像の撮影手順](screenshots.md)
+  - [サンプル写真の出典とライセンス](screenshots/assets/CREDITS.md)
