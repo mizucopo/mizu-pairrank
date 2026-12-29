@@ -30,25 +30,9 @@ Tauriの `document_dir()` で取得するOSのドキュメント内の `mizu-pai
 
 更新後は、差し替え先の内容・権限の保持、journal / WAL回復、複数接続・別プロセスのロックと接続終了を含む全テストをLinux・macOS ARM64・Windows x64 / ARM64で実行する。通常の回復とロックを維持し、hot journalを一律に拒否・削除しない。
 
-### SQLite 3.55.0の互換性確認
+現行の bundled ビルドで期待する source ID は `2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985`。デスクトップでは `SQLITE_THREADSAFE=1` を使い、`SQLITE_ENABLE_8_3_NAMES` と `SQLITE_OMIT_WAL` は未定義。必須フックの初期化は `bundled_sqlite_supports_native_storage`、未コミット・未チェックポイントの WAL と hot journal からの回復は `native_storage_recovers_hot_journals_and_uncheckpointed_wal_after_exit` で確認する。
 
-PR #227（#230）で `rusqlite 0.43.0 → 0.44.0` / `libsqlite3-sys 0.40.0 → 0.41.0` に更新する際、両クレートの `sqlite3/sqlite3.c` と `build.rs` を比較した。SQLite 3.54.1から3.55.0への変更について、次の点から既存のOSアダプターを継続して使う。
-
-- Unixでは下記3.54.1の必須7種・任意2種のフック名とABI、DB・journal・WAL・SHMの作成と削除、親ディレクトリの同期経路は変わらない。`unixClose` は既に閉じた記述子を保留対象から外し、SHMは領域数の型と複数領域のマッピング解放長を修正した。URIの `modeof` とLinuxの匿名一時ファイルの変更は管理名には適用されない。
-- Windowsでは `os_win.c` 全体が同一で、下記の5種のフックとDB・副ファイルのハンドル操作に変更はない。
-- デスクトップ向け `bundled` のコンパイル設定は同じで、`SQLITE_THREADSAFE=1`、`SQLITE_ENABLE_8_3_NAMES` と `SQLITE_OMIT_WAL` は未定義。WebAssembly・SQLCipher・拡張機能向けの変更は該当しない。
-
-WALの書式は同じだが、コミット済みフレームがない場合の回復でチェックサムの初期値が修正された。`native_storage_recovers_hot_journals_and_uncheckpointed_wal_after_exit` で、未コミットのWALを残して終了し、次のプロセスで元のデータを確認してからコミットし、再び異常終了してもそのコミットを回復できることを検証する。期待source IDは `2026-12-07 14:18:39 c63252be05c68d554991a6c822b67595ea358916c16f2c27d1c611000e56a985` とし、不一致時の起動拒否を維持する。
-
-### SQLite 3.54.1の互換性確認
-
-PR #139の `rusqlite 0.40.2 → 0.41.1` / `libsqlite3-sys 0.38.2 → 0.39.1` では、同梱amalgamationがSQLite 3.53.2から3.54.1へ変わる。両クレートに含まれる `sqlite3/sqlite3.c` の `os_unix.c` / `os_win.c` と `build.rs` を比較し、次を確認した。
-
-- Unixの `open` / `close` / `stat` / `fstat` / `access` / `unlink` / `openDirectory` と任意の `lstat` / `fchmod` は、フック名・ABIを維持している。DB・journal・WAL・SHM・親ディレクトリの呼び出し経路も変わらない。変更は既存記述子のmmap領域再利用、一時ディレクトリの環境変数の読み取り、Linuxの匿名一時ファイルへの `O_TMPFILE` 利用であり、管理外の一時ファイルは従来どおり元のOS呼び出しへ渡す。
-- Windowsの `CreateFileW` / `DeleteFileW` / `GetFileAttributesW` / `GetFileAttributesExW` / `CloseHandle` は、フック名・ABIとDB・副ファイルの操作を維持している。システムコール表のインデックス変更は名前による検索に影響しない。追加のリモートボリューム判定は、ローカルの管理名ではドライブ文字がないためOS呼び出しに進まず、UNCの管理名では既存のUNC判定で完結する。
-- bundledビルドでの `SQLITE_ENABLE_MEMORY_MANAGEMENT` の削除は、利用しているVFS・ロック・WAL設定に影響せず、アプリも該当するメモリ解放APIを利用していない。
-
-このためOSアダプターの変更は不要と判断し、期待source IDを `2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76` に更新した。`bundled_sqlite_supports_native_storage` で同梱ビルドと必須フックの初期化を確認する。将来の更新でsource IDが変わった場合も自動追従せず、上記の調査と各OSの全テストを再実施する。
+過去の SQLite 更新で比較したフックと変更点は [3.54.1 の更新 PR](https://github.com/mizucopo/mizu-pairrank/pull/139) と [3.55.0 の更新 PR](https://github.com/mizucopo/mizu-pairrank/pull/227) を参照する。
 
 ## 管理画像
 
@@ -62,6 +46,6 @@ PR #139の `rusqlite 0.40.2 → 0.41.1` / `libsqlite3-sys 0.38.2 → 0.39.1` で
 
 ## バックアップと復元
 
-同じ端末・同じ保存先への停止中のバックアップ・復元に対応する。全アプリ・DB接続・保存先を変更する外部同期を止め、DB・残存副ファイル・画像を含むフォルダー一式をコピーする。復元は現在のフォルダーを退避してから元の場所へ戻し、古い副ファイルと混在させない。利用者向けの手順と資格情報の扱いは[利用ガイド](user-guide.md#バックアップと復元)を参照する。
+同じ端末・同じ保存先への停止中のバックアップ・復元に対応する。全アプリ・DB接続・保存先を変更する外部同期を止め、DB・残存副ファイル・画像を含むフォルダー一式をコピーする。復元は現在のフォルダーを退避してから元の場所へ戻し、古い副ファイルと混在させない。利用者向けの手順と資格情報の扱いは[利用ガイド](data-maintenance.md#バックアップと復元)を参照する。
 
 稼働中の直接同期やDB・副ファイルの個別置換は非対応。保持済みディレクトリだけでは、別DBのjournalによる誤復旧や、副ファイル名へ置換された無関係なファイルの削除を防げない。アプリ内バックアップや端末間同期の機能は持たない。

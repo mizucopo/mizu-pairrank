@@ -1,102 +1,81 @@
 # Mizu Pairrank
 
-ふたつの項目を比べて、自分の好みのランキングを作るデスクトップアプリです。
-好きな作品や食べ物などを登録し、「どちらが好き？」に答えるだけで、ランキングと Tier 表を作れます。
+好きな作品や食べ物をふたつずつ比べて、自分の好みのランキングを作るデスクトップアプリです。5 段階の回答から順位と Tier 表を作り、タグで絞り込んだ結果を PDF・HTML・Markdown に保存できます。
 
-![比較画面：ふたつの項目を見比べ、5段階の好みで回答](docs/images/comparison.png)
+![比較画面でふたつの項目を見比べ、5 段階の好みで回答する](docs/images/comparison.png)
 
 ## ダウンロード
 
-6.0.0 より前の版をお使いの方は、更新前に[旧版からの移行ガイド](docs/migration.md)をご覧ください。
+[最新の安定版](https://github.com/mizucopo/mizu-pairrank/releases/latest)の「Assets」から対応する ZIP を選びます。アプリは「Source code」の ZIP には入っていません。
 
-macOS 版は Homebrew、ZIP ともにアドホック署名で、Apple の公証を受けていません。初めて開くときに Gatekeeper が起動を止めた場合は、配布元を確認し、[Apple の案内](https://support.apple.com/ja-jp/102445)に従ってください。「ドキュメント」フォルダーへのアクセスを求められたら、リストや画像の保存に必要なため許可してください。
+| 対応環境                              | ZIP の末尾                               | 展開後の起動                                                              |
+| ------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------- |
+| Windows x64／ARM64                    | `-windows-x64.zip`／`-windows-arm64.zip` | フォルダー内の `.exe` を開く                                              |
+| macOS Apple Silicon                   | `-macos-arm64.zip`                       | `Mizu Pairrank.app` を「アプリケーション」へ移して開く                    |
+| Linux x86_64（Ubuntu 22.04 でビルド） | `-linux-x86_64.zip`                      | WebKitGTK 4.1・GTK 3・FUSE 2 を用意し、導入ガイドに沿って AppImage を開く |
 
-### Homebrew（Apple Silicon Mac）
-
-[Homebrew](https://brew.sh/ja/) をインストールした Mac で、ターミナルを開いて次のコマンドを実行します。
+Apple Silicon Mac は [Homebrew](https://brew.sh/ja/) でも導入できます。
 
 ```bash
 brew install --cask mizucopo/tap/mizu-pairrank
 ```
 
-Tap の追加が必要な場合は `brew tap mizucopo/tap` を実行してから再試行します。信頼の確認を求められたら、[配布元の Cask](https://github.com/mizucopo/homebrew-tap/blob/main/Casks/mizu-pairrank.rb) を確認し、表示された `brew trust` の案内に従ってください。
+macOS 版はアドホック署名で Apple の公証を受けていません。起動が止まった場合は導入ガイドを確認してください。ドキュメントフォルダーへのアクセスはリストや画像の保存に必要です。
 
-Finder の「アプリケーション」フォルダーから `Mizu Pairrank.app` を開き、[使い方](#使い方)に沿って最初のリストを作成します。
-
-#### Homebrew で更新する
-
-アプリを終了してから次のコマンドを実行し、更新後にもう一度開きます。アプリの更新画面から ZIP をダウンロードする必要はありません。
-
-```bash
-brew update
-brew upgrade --cask mizucopo/tap/mizu-pairrank
-```
-
-### GitHub Releases の ZIP
-
-[最新の安定版](https://github.com/mizucopo/mizu-pairrank/releases/latest)の「Assets」から、お使いのパソコンに合う ZIP をダウンロードしてください。「Source code」にはアプリが入っていません。
-
-- **Windows**: 通常は `-windows-x64.zip` で終わる ZIP、ARM搭載PCは `-windows-arm64.zip` で終わる ZIP を選び、展開したフォルダー内のアプリ（`.exe`）を起動します。
-- **macOS（Apple Silicon）**: `-macos-arm64.zip` で終わる ZIP を選び、展開した `Mizu Pairrank.app` を「アプリケーション」フォルダーに移して起動します。
-- **Linux（x86_64）**: `-linux-x86_64.zip` で終わる ZIP を展開し、[下の手順](#linux-での起動)で AppImage を起動します。
-
-### Linux での起動
-
-Linux 版は Ubuntu 22.04 x64 でビルドしています。Ubuntu 22.04 のデスクトップ環境で、WebKitGTK 4.1、GTK 3 と FUSE 2 のランタイムをインストールしてください。
-
-```bash
-sudo apt update
-sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0 xdg-user-dirs libfuse2
-```
-
-AppImage を自分が書き込めるフォルダーに保存し、`mizu-pairrank.AppImage` に名前を変えてから、そのフォルダーで実行してください。
-
-```bash
-chmod +x mizu-pairrank.AppImage
-./mizu-pairrank.AppImage
-```
-
-データは XDG のドキュメントフォルダー内の `mizu-pairrank` に保存します。ドキュメントフォルダーが未設定の場合は、起動前に `xdg-user-dirs-update` を実行してください。
+**6.0.0 より前の版からは初回に手動更新が必要です。** ZIP を GitHub Releases から入手するか、Homebrew で導入した場合は Cask を更新します。作業前に旧版からの移行ガイドを確認してください。
 
 ## 使い方
 
-### 1. 比べたい項目を登録
+1. 「最初のリストを作成」で名前を付け、比べたい項目を改行区切りで 2 つ以上入力して「項目を追加」を押します。画像やタグは後から付けられます。
+2. 「比較する」で好みを回答します。キーボードの **1〜5** でも回答でき、判断できないペアのスキップや直前の回答の取り消しもできます。
+3. 「ランキング」で順位を確認します。「Tier 表」では評価に応じて S・A・B・C・D に分類します。「順位ほぼ確定」になった後も比較を再開できます。
 
-「最初のリストを作成」を選び、リスト名を入力して「作成」を押します。比べたい項目名を改行で区切って2つ以上入力し、「項目を追加」を押します。あとから画像やタグも付けられます。
+![項目画面で名前・画像・タグを管理する](docs/images/items.png)
 
-[画像検索の設定](docs/user-guide.md#画像検索)は任意です。画像なしでも、手元の画像を登録しても使えます。OpenAI で検索する場合は、初回に「モデル一覧を取得」を押し、モデルを選んで「疎通テスト」を実行してください。テストにも利用料金や利用制限が適用されます。
+![ランキング画面で順位を確認し、タグで絞り込む](docs/images/ranking.png)
 
-![項目画面：リスト内の項目を画像やタグと一緒に管理](docs/images/items.png)
+![Tier 表に項目を S から D までの 5 段階で表示する](docs/images/tier.png)
 
-### 2. ふたつずつ比較
+画面は実際のアプリの表示にサンプルデータを入れた撮影時の例です。現行版では「マイリスト」の対象行を右クリックするか Shift+F10 でリスト操作を開きます。Tier 表のカードは表示幅に合わせて折り返します。
 
-「比較する」を開き、**Aが大好き / Aが好き / 同じ / Bが好き / Bが大好き**から回答します。キーボードの **1〜5** でも操作できます。
+歯車の設定では表示言語を選べます。画像検索を使う場合は、利用ガイドから設定手順を確認してください。
 
-判断できないペアはスキップでき、押し間違えたときは直前の回答を取り消せます。
+## ドキュメント
 
-### 3. ランキングを確認
-
-回答を重ねると順位が更新されます。タグで絞り込み、ジャンルごとのランキングも確認できます。「順位ほぼ確定」になった後も、比較を再開できます。
-
-![ランキング画面：比較結果を順位順に表示し、タグで絞り込み](docs/images/ranking.png)
-
-### 4. Tier 表で一覧・出力
-
-評価に応じて **S・A・B・C・D** に自動で分類します。ランキングと Tier 表は PDF／HTML／Markdown で保存でき、リストの書き出し・取り込みもできます。
-
-![Tier 表：項目をSからDまでの5段階に分類して表示](docs/images/tier.png)
-
-画面はサンプルデータでの操作例です。
-
-## 表示言語
-
-右上の歯車を押し、「設定」で、日本語・English・システム設定に合わせる、を選べます。
-切替はすぐに反映され、次回起動時も保持されます。初期設定は日本語です。
-システム設定では優先言語のうち日本語または英語を使用し、どちらもなければ英語になります。
-リスト名・項目名・タグ名は変更しません。PDF／HTML／Markdown の表も選択中の言語で出力します。
-
-## 詳しく知る
-
-- [利用ガイド](docs/user-guide.md): 操作の詳細、画像検索、リストの共有、保存とバックアップ
-- [開発・技術情報](docs/development.md): 開発環境、品質チェック、評価・保存・ファイル形式の仕様
-- [不具合報告・機能の提案](https://github.com/mizucopo/mizu-pairrank/issues)
+- [OS 別の導入ガイド](docs/installation.md)
+  - [旧版からの移行ガイド](docs/migration.md)
+  - [通常の更新とバックアップ](docs/data-maintenance.md)
+- [利用ガイド](docs/user-guide.md)
+  - [画像の登録と検索設定](docs/image-search.md)
+  - [リスト共有ファイルの仕様](docs/list-format.md)
+- アプリの仕組み
+  - [ドメイン用語](CONTEXT.md)
+    - [ドメインモデルを扱う手順](docs/agents/domain.md)
+  - [評価と比較](docs/rating.md)
+  - [保存・スキーマ移行・管理画像](docs/storage.md)
+- [開発環境と品質チェック](docs/development.md)
+  - [TypeScript と Tauri のチェック](.codex/languages/typescript.md)
+  - [Rust のセットアップ](.codex/languages/rust.md)
+  - [言語別の共通設定](docs/language-configuration.md)
+  - [Tauri GUI の組み込み](docs/tauri-gui.md)
+  - [画像検索の認証情報を検証する](docs/credential-verification.md)
+    - [Tauri 認証情報の保管契約](docs/tauri-credentials.md)
+  - [ネイティブ PR 検証](docs/native-pr-checks.md)
+    - [依存関係のセキュリティ検査](docs/security-checks.md)
+  - [紹介画像の撮影手順](docs/screenshots.md)
+    - [サンプル写真の出典とライセンス](docs/screenshots/assets/CREDITS.md)
+- [変更管理とリリース分類](CONTRIBUTING.md)
+  - [エージェント向けのプロジェクト指示](AGENTS.md)
+    - [作業に合った開発スキルの選び方](docs/agents/skills.md)
+    - [README と詳細文書の書き方](docs/agents/readme.md)
+  - [Issue の扱い方](docs/agents/issue-tracker.md)
+    - [Issue と PR のラベルの用途](docs/agents/triage-labels.md)
+      - [共通ラベルの定義](docs/agents/labels.tsv)
+  - [コミット手順](docs/agents/commits.md)
+  - [PR の作成手順](docs/agents/create-pr.md)
+    - [PR 本文のひな形](.github/pull_request_template.md)
+    - [必須 CI と Codex レビューの確認](docs/agents/codex-review.md)
+  - [リリースの設定と復旧](docs/release.md)
+    - [ネイティブ配布物の構成](docs/native-distribution-configuration.md)
+    - [Tauri 共通アップデーター](docs/tauri-updater.md)
+    - [Homebrew Tap への公開通知](docs/homebrew-tap-notification.md)
