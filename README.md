@@ -22,7 +22,7 @@ brew install --cask mizucopo/tap/mizu-pairrank
 
 macOS 版はアドホック署名で Apple の公証を受けていません。起動が止まった場合は導入ガイドを確認してください。ドキュメントフォルダーへのアクセスはリストや画像の保存に必要です。
 
-**6.0.0 より前の版からは初回に手動更新が必要です。** ZIP を GitHub Releases から入手するか、Homebrew で導入した場合は Cask を更新します。作業前に旧版からの移行ガイドを確認してください。
+**6.0.0 より前の版からは初回に手動更新が必要です。** ZIP を GitHub Releases から入手するか、Homebrew で導入した場合は Cask を更新します。作業前に OS 別の導入ガイドから旧版の移行手順を確認してください。
 
 ## 使い方
 
@@ -43,39 +43,7 @@ macOS 版はアドホック署名で Apple の公証を受けていません。�
 ## ドキュメント
 
 - [OS 別の導入ガイド](docs/installation.md)
-  - [旧版からの移行ガイド](docs/migration.md)
-  - [通常の更新とバックアップ](docs/data-maintenance.md)
 - [利用ガイド](docs/user-guide.md)
-  - [画像の登録と検索設定](docs/image-search.md)
-  - [リスト共有ファイルの仕様](docs/list-format.md)
-- アプリの仕組み
-  - [ドメイン用語](CONTEXT.md)
-    - [ドメインモデルを扱う手順](docs/agents/domain.md)
-  - [評価と比較](docs/rating.md)
-  - [保存・スキーマ移行・管理画像](docs/storage.md)
+- [アプリの仕組み](docs/architecture.md)
 - [開発環境と品質チェック](docs/development.md)
-  - [TypeScript と Tauri のチェック](.codex/languages/typescript.md)
-  - [Rust のセットアップ](.codex/languages/rust.md)
-  - [言語別の共通設定](docs/language-configuration.md)
-  - [Tauri GUI の組み込み](docs/tauri-gui.md)
-  - [画像検索の認証情報を検証する](docs/credential-verification.md)
-    - [Tauri 認証情報の保管契約](docs/tauri-credentials.md)
-  - [ネイティブ PR 検証](docs/native-pr-checks.md)
-    - [依存関係のセキュリティ検査](docs/security-checks.md)
-  - [紹介画像の撮影手順](docs/screenshots.md)
-    - [サンプル写真の出典とライセンス](docs/screenshots/assets/CREDITS.md)
-- [変更管理とリリース分類](CONTRIBUTING.md)
-  - [エージェント向けのプロジェクト指示](AGENTS.md)
-    - [作業に合った開発スキルの選び方](docs/agents/skills.md)
-    - [README と詳細文書の書き方](docs/agents/readme.md)
-  - [Issue の扱い方](docs/agents/issue-tracker.md)
-    - [Issue と PR のラベルの用途](docs/agents/triage-labels.md)
-      - [共通ラベルの定義](docs/agents/labels.tsv)
-  - [コミット手順](docs/agents/commits.md)
-  - [PR の作成手順](docs/agents/create-pr.md)
-    - [PR 本文のひな形](.github/pull_request_template.md)
-    - [必須 CI と Codex レビューの確認](docs/agents/codex-review.md)
-  - [リリースの設定と復旧](docs/release.md)
-    - [ネイティブ配布物の構成](docs/native-distribution-configuration.md)
-    - [Tauri 共通アップデーター](docs/tauri-updater.md)
-    - [Homebrew Tap への公開通知](docs/homebrew-tap-notification.md)
+- [変更管理とリリース](docs/change-management.md)
