@@ -1,6 +1,6 @@
 [package]
 name = "mizu-pairrank"
-version = "6.1.9"
+version = "6.1.10"
 description = "Mizu Pairrank"
 authors = ["\u307f\u305a"]
 edition = "2024"
